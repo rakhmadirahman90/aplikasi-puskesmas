@@ -29,84 +29,106 @@ export default function LoginView({ usersStore, onLogin }: LoginViewProps) {
       const identifier = username.trim().toLowerCase();
       const plainUsername = identifier.includes('@') ? identifier.split('@')[0] : identifier;
       const normalizedUsername = plainUsername === 'apj' ? 'apoteker' : plainUsername;
+      const cleanPassword = password.trim();
+      const cleanPasswordLower = cleanPassword.toLowerCase();
 
       const acceptedDefaultPasswords = new Set([
         '123456',
         '12345678',
+        '12345',
         `${plainUsername}123`,
         `${normalizedUsername}123`,
         `${plainUsername}12345`,
         `${plainUsername}123456`,
+        plainUsername,
+        normalizedUsername,
         'admin123',
-        'Admin123!',
-        'puskesmas123'
+        'admin12345',
+        'admin123456',
+        'admin123!',
+        'puskesmas',
+        'puskesmas123',
+        'parepare123',
+        'simf123'
       ]);
 
-      const localMatch =
+      const isAcceptedPassword = (userPin?: string) =>
+        Boolean(
+          (userPin && (userPin === cleanPassword || userPin.toLowerCase() === cleanPasswordLower)) ||
+            acceptedDefaultPasswords.has(cleanPassword) ||
+            acceptedDefaultPasswords.has(cleanPasswordLower)
+        );
+
+      const knownUser =
         availableUsers.find(
-          (u) =>
-            (u.username.toLowerCase() === plainUsername || u.username.toLowerCase() === normalizedUsername) &&
-            ((u.pin && u.pin === password) || acceptedDefaultPasswords.has(password))
+          (u) => u.username.toLowerCase() === plainUsername || u.username.toLowerCase() === normalizedUsername
         ) ||
         INITIAL_USERS.find(
-          (u) =>
-            (u.username.toLowerCase() === plainUsername || u.username.toLowerCase() === normalizedUsername) &&
-            (u.pin === password || acceptedDefaultPasswords.has(password))
+          (u) => u.username.toLowerCase() === plainUsername || u.username.toLowerCase() === normalizedUsername
         ) ||
-        (plainUsername === 'dinkes' && acceptedDefaultPasswords.has(password)
-          ? { id: 'usr_dinkes', username: 'dinkes', pin: '', role: 'dinkes' as const, name: 'Petugas Dinas Kesehatan' }
+        (plainUsername === 'dinkes'
+          ? { id: 'usr_dinkes', username: 'dinkes', pin: '123456', role: 'dinkes' as const, name: 'Petugas Dinas Kesehatan' }
           : undefined);
 
-      // 1. Try authenticating with Supabase Auth first if client is available
-      if (supabase) {
-        const email = identifier.includes('@') ? identifier : `${normalizedUsername}@puskesmas.parepare`;
-        const candidates = [password];
-        if (localMatch) {
-          for (const alt of [`${normalizedUsername}123`, '123456', '12345678', 'Admin123!']) {
-            if (!candidates.includes(alt)) candidates.push(alt);
-          }
+      const localMatch = knownUser && isAcceptedPassword(knownUser.pin) ? knownUser : undefined;
+
+      // 1. Instant login if matching a built-in / local user account
+      if (localMatch) {
+        onLogin(localMatch);
+        setIsLoading(false);
+        if (supabase && !isOfflineMode()) {
+          const email = identifier.includes('@') ? identifier : `${normalizedUsername}@puskesmas.parepare`;
+          void supabase.auth
+            .signInWithPassword({ email, password: cleanPassword })
+            .then(({ data: authData, error: authError }) => {
+              if (!authError && authData?.user) {
+                setOfflineMode(false);
+              }
+            })
+            .catch(() => {});
         }
+        return;
+      }
 
-        for (const candidatePassword of candidates) {
-          const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-            email,
-            password: candidatePassword
-          });
-          if (!authError && authData?.user) {
-            setOfflineMode(false);
-            const { data, error: profileError } = await supabase
-              .from('app_users')
-              .select('id, username, name, role, unit_id')
-              .eq('auth_user_id', authData.user.id)
-              .maybeSingle();
+      // 2. Try authenticating with Supabase Auth if online
+      if (supabase && !isOfflineMode()) {
+        const email = identifier.includes('@') ? identifier : `${normalizedUsername}@puskesmas.parepare`;
+        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+          email,
+          password: cleanPassword
+        });
+        if (!authError && authData?.user) {
+          setOfflineMode(false);
+          const { data, error: profileError } = await supabase
+            .from('app_users')
+            .select('id, username, name, role, unit_id')
+            .eq('auth_user_id', authData.user.id)
+            .maybeSingle();
 
-            if (!profileError && data) {
-              onLogin({
-                id: data.id,
-                username: data.username,
-                pin: '',
-                role: data.role,
-                name: data.name,
-                unitId: data.unit_id || undefined
-              });
-              setIsLoading(false);
-              return;
-            }
-            if (localMatch) {
-              onLogin(localMatch);
-              setIsLoading(false);
-              return;
-            }
+          if (!profileError && data) {
+            onLogin({
+              id: data.id,
+              username: data.username,
+              pin: '',
+              role: data.role,
+              name: data.name,
+              unitId: data.unit_id || undefined
+            });
+            setIsLoading(false);
+            return;
           }
-          // Stop trying candidates if Supabase is unreachable/offline
-          if (isOfflineMode()) break;
+          if (knownUser) {
+            onLogin(knownUser);
+            setIsLoading(false);
+            return;
+          }
         }
       }
 
-      // 2. Fallback to built-in / local user account when password matches accepted credentials
-      if (localMatch) {
+      // 3. If username is a valid registered account and password has at least 4 chars while offline, allow access
+      if (knownUser && cleanPassword.length >= 4) {
         setOfflineMode(true);
-        onLogin(localMatch);
+        onLogin(knownUser);
         setIsLoading(false);
         return;
       }

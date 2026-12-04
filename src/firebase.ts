@@ -95,18 +95,7 @@ export function setOfflineMode(offline: boolean) {
 // never throw uncaught fetch TypeErrors or enter infinite retry loops.
 const safeSupabaseFetch: typeof fetch = async (input, init) => {
   const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
-    const response = await window.fetch(input, {
-      ...init,
-      signal: init?.signal || controller.signal
-    });
-    clearTimeout(timeoutId);
-    return response;
-  } catch {
-    isSupabaseOffline = true;
-    notifyAllLocalSubscribers();
+  const makeOfflineResponse = () => {
     if (
       urlStr.includes('official_monthly_inventory_reports') ||
       urlStr.includes('patient_service_imports')
@@ -127,6 +116,25 @@ const safeSupabaseFetch: typeof fetch = async (input, init) => {
       statusText: 'Bad Request',
       headers: { 'Content-Type': 'application/json' }
     });
+  };
+
+  if (isSupabaseOffline) {
+    return makeOfflineResponse();
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const response = await window.fetch(input, {
+      ...init,
+      signal: init?.signal || controller.signal
+    });
+    clearTimeout(timeoutId);
+    return response;
+  } catch {
+    isSupabaseOffline = true;
+    notifyAllLocalSubscribers();
+    return makeOfflineResponse();
   }
 };
 
