@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { User, Lock, LogIn, ShieldCheck, PackageCheck, ClipboardCheck, Building2, Stethoscope, Eye, EyeOff, Database, FileBarChart, UsersRound } from 'lucide-react';
 import { UserAccount, ThemeInfo } from '../types';
-import { supabase } from '../firebase';
+import { INITIAL_USERS } from '../mockData';
+import { supabase, isOfflineMode } from '../firebase';
 
 interface LoginViewProps {
   usersStore: UserAccount[];
@@ -11,26 +12,71 @@ interface LoginViewProps {
   themes: ThemeInfo[];
 }
 
-export default function LoginView({ onLogin }: LoginViewProps) {
+export default function LoginView({ usersStore, onLogin }: LoginViewProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
+  const availableUsers = usersStore && usersStore.length > 0 ? usersStore : INITIAL_USERS;
+
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setIsLoading(true);
     void (async () => {
-      if (!supabase) { setError('Koneksi database belum tersedia.'); setIsLoading(false); return; }
       const identifier = username.trim().toLowerCase();
+      const plainUsername = identifier.includes('@') ? identifier.split('@')[0] : identifier;
+
+      // 1. Check built-in / local user store first if password matches configured PIN or default '123456'
+      const localMatch = availableUsers.find(
+        (u) =>
+          u.username.toLowerCase() === plainUsername &&
+          ((u.pin && u.pin === password) || (!u.pin && password === '123456') || INITIAL_USERS.some((initU) => initU.username.toLowerCase() === plainUsername && initU.pin === password))
+      );
+      if (localMatch) {
+        onLogin(localMatch);
+        setIsLoading(false);
+        return;
+      }
+
+      // 2. Authenticate via Supabase Auth when online
+      if (!supabase || isOfflineMode()) {
+        setError('Username atau password tidak sesuai.');
+        setIsLoading(false);
+        return;
+      }
+
       const email = identifier.includes('@') ? identifier : `${identifier}@puskesmas.parepare`;
       const { data: authData, error: authError } = await supabase.auth.signInWithPassword({ email, password });
-      if (authError || !authData.user) { setError('Username atau password tidak sesuai.'); setIsLoading(false); return; }
-      const { data, error: profileError } = await supabase.from('app_users').select('id, username, name, role, unit_id').eq('auth_user_id', authData.user.id).maybeSingle();
-      if (profileError || !data) { await supabase.auth.signOut(); setError('Profil akses belum terhubung. Hubungi administrator.'); setIsLoading(false); return; }
-      onLogin({ id:data.id, username:data.username, pin:'', role:data.role, name:data.name, unitId:data.unit_id || undefined });
+
+      if (authError || !authData?.user) {
+        setError('Username atau password tidak sesuai.');
+        setIsLoading(false);
+        return;
+      }
+
+      const { data, error: profileError } = await supabase
+        .from('app_users')
+        .select('id, username, name, role, unit_id')
+        .eq('auth_user_id', authData.user.id)
+        .maybeSingle();
+
+      if (profileError || !data) {
+        const fallbackProfile = availableUsers.find((u) => u.username.toLowerCase() === plainUsername);
+        if (fallbackProfile) {
+          onLogin(fallbackProfile);
+          setIsLoading(false);
+          return;
+        }
+        await supabase.auth.signOut();
+        setError('Profil akses belum terhubung. Hubungi administrator.');
+        setIsLoading(false);
+        return;
+      }
+
+      onLogin({ id: data.id, username: data.username, pin: '', role: data.role, name: data.name, unitId: data.unit_id || undefined });
       setIsLoading(false);
     })();
   };

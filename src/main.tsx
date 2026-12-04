@@ -5,6 +5,7 @@ import './index.css';
 import { installSmartNumericFormatting } from './utils/smartNumeric';
 
 class RootErrorBoundary extends React.Component<{children:React.ReactNode},{error:Error|null}> {
+  declare props: Readonly<{children:React.ReactNode}>;
   state={error:null as Error|null};
   static getDerivedStateFromError(error:Error){return {error};}
   componentDidCatch(error:Error,info:React.ErrorInfo){console.error('[SIFP ROOT ERROR]',error,info);}

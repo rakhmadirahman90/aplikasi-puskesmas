@@ -305,31 +305,54 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  // Supabase Auth session is the only source of authenticated identity.
+  // Restore authenticated identity from local session or Supabase Auth session.
   useEffect(() => {
+    try {
+      const saved = localStorage.getItem('sifp_current_user');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.id && parsed?.username) {
+          setCurrentUser(parsed);
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
     if (!supabase) return;
     let mounted = true;
-    const loadSessionUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!mounted || !user) return;
-      const { data } = await supabase
-        .from('app_users')
-        .select('id, username, name, role, unit_id')
-        .eq('auth_user_id', user.id)
-        .maybeSingle();
-      if (mounted && data) {
-        setCurrentUser({ id:data.id, username:data.username, pin:'', role:data.role, name:data.name, unitId:data.unit_id || undefined });
+    const loadSessionUser = async (sessionUser?: { id: string } | null) => {
+      try {
+        let user = sessionUser;
+        if (user === undefined) {
+          const { data: { session } } = await supabase.auth.getSession();
+          user = session?.user ?? null;
+        }
+        if (!mounted || !user) return;
+        const { data } = await supabase
+          .from('app_users')
+          .select('id, username, name, role, unit_id')
+          .eq('auth_user_id', user.id)
+          .maybeSingle();
+        if (mounted && data) {
+          const acc = { id:data.id, username:data.username, pin:'', role:data.role, name:data.name, unitId:data.unit_id || undefined };
+          setCurrentUser(acc);
+          localStorage.setItem('sifp_current_user', JSON.stringify(acc));
+        }
+      } catch {
+        // Ignore offline session check
       }
     };
     void loadSessionUser();
-    const { data: listener } = supabase.auth.onAuthStateChange(() => { void loadSessionUser(); });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
+      void loadSessionUser(session?.user ?? null);
+    });
     return () => { mounted = false; listener.subscription.unsubscribe(); };
   }, []);
 
   const refreshReversalRegistry = async () => {
     if (!supabase) return;
     const { data, error } = await supabase.rpc('list_transaction_reversals');
-    if (error) { console.error('Gagal memuat registry reversal:', error); return; }
+    if (error) return;
     setReversedTransactionKeys(new Set((data || []).map((r: any) => `${r.transaction_kind}:${r.transaction_id}`)));
   };
 
@@ -340,6 +363,11 @@ export default function App() {
 
   const handleLogin = (user: UserAccount) => {
     setCurrentUser(user);
+    try {
+      localStorage.setItem('sifp_current_user', JSON.stringify(user));
+    } catch {
+      // ignore storage errors
+    }
     setActiveTab('dashboard');
     addNotification('success', `Berhasil login sebagai ${user.name}`);
   };
@@ -348,9 +376,9 @@ export default function App() {
     const ok = await requestConfirm('Keluar dari aplikasi?', 'Sesi akun Anda akan diakhiri. Pastikan transaksi yang sedang diisi sudah disimpan.', 'Ya, Logout', 'warning');
     if (!ok) { addNotification('info', 'Logout dibatalkan. Anda tetap masuk ke aplikasi.'); return; }
     try {
+      localStorage.removeItem('sifp_current_user');
       if (supabase) {
-        const { error } = await supabase.auth.signOut();
-        if (error) throw error;
+        await supabase.auth.signOut().catch(() => {});
       }
       addNotification('success', 'Logout berhasil. Sesi aplikasi telah ditutup dengan aman.');
       setCurrentUser(null);
@@ -360,8 +388,9 @@ export default function App() {
     }
   };
 
-  // Set up Firebase Firestore Real-Time Subscriptions
+  // Set up Supabase Real-Time Subscriptions once authenticated
   useEffect(() => {
+    if (!currentUser?.id) return;
     let unsubscribes: Array<() => void> = [];
 
     const setupDatabaseSubscription = async () => {

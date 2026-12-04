@@ -5,6 +5,8 @@ type Props={moduleName:string;onError?:(message:string)=>void;onRetry?:()=>void;
 type State={error:Error|null};
 
 export default class ModuleErrorBoundary extends React.Component<Props,State>{
+ declare props: Readonly<Props>;
+ declare setState: React.Component<Props,State>['setState'];
  state:State={error:null};
  static getDerivedStateFromError(error:Error){return {error};}
  componentDidCatch(error:Error,info:React.ErrorInfo){
