@@ -71,7 +71,24 @@ function cleanupExpiredAuthTokens() {
 
 cleanupExpiredAuthTokens();
 
-let isSupabaseOffline = false;
+let isSupabaseOffline = (() => {
+  try {
+    return localStorage.getItem('sifp_offline_mode') === '1';
+  } catch {
+    return false;
+  }
+})();
+
+export function setOfflineMode(offline: boolean) {
+  isSupabaseOffline = offline;
+  try {
+    if (offline) localStorage.setItem('sifp_offline_mode', '1');
+    else localStorage.removeItem('sifp_offline_mode');
+  } catch {
+    // ignore
+  }
+  notifyAllLocalSubscribers();
+}
 
 // Custom fetch wrapper that catches network failures (TypeError: Failed to fetch)
 // and returns a clean synthetic JSON response so @supabase/auth-js and postgrest-js
@@ -565,7 +582,9 @@ async function load(name: string) {
     if (name === 'units') {
       const { data, error } = await s.from('units').select('*').order('name');
       if (error) throw error;
-      return asArray(data).map((r: any) => ({
+      const rows = asArray(data);
+      if (rows.length === 0) return loadLocal(name);
+      return rows.map((r: any) => ({
         id: r.id,
         data: () => ({ id: r.id, name: r.name, type: r.type, description: r.description, manager: r.manager })
       }));
@@ -573,7 +592,9 @@ async function load(name: string) {
     if (name === 'medicines') {
       const { data, error } = await s.from('medicines').select('*').order('name');
       if (error) throw error;
-      return asArray(data).map((r: any) => ({
+      const rows = asArray(data);
+      if (rows.length === 0) return loadLocal(name);
+      return rows.map((r: any) => ({
         id: r.id,
         data: () => ({
           id: r.id,
@@ -591,7 +612,9 @@ async function load(name: string) {
     if (name === 'users') {
       const { data, error } = await s.from('app_users').select('*').order('username');
       if (error) throw error;
-      return asArray(data).map((r: any) => ({
+      const rows = asArray(data);
+      if (rows.length === 0) return loadLocal(name);
+      return rows.map((r: any) => ({
         id: r.id,
         data: () => ({
           id: r.id,
