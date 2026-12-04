@@ -5,7 +5,7 @@
 
 // deployment-sync: 2026-10-04T02:15:00+08:00 aplikasi-puskesmas-production
 import React, { useState, useEffect } from 'react';
-import { Medicine, StockStore, Receipt, Ampra, Prescription, DailyUsage, Disposal, UnitInfo, UserAccount, AppRole, ThemeInfo, THEMES_LIST, SystemConfig } from './types';
+import { Medicine, StockStore, Receipt, Ampra, Prescription, DailyUsage, Disposal, UnitInfo, UserAccount, AppRole, ThemeInfo, THEMES_LIST, SystemConfig, PosTransaction } from './types';
 import { db, seedDatabaseIfEmpty, onSnapshot, collection, doc, setDoc, deleteDoc, supabase } from './firebase';
 
 // Subcomponents
@@ -13,6 +13,7 @@ import DashboardView from './components/DashboardView';
 import PenerimaanGudangView from './components/PenerimaanGudangView';
 import AmpraGudangView from './components/AmpraGudangView';
 import ApotekPasienView from './components/ApotekPasienView';
+import KasirApotekView from './components/KasirApotekView';
 import UsageUnitView from './components/UsageUnitView';
 import LaporanView from './components/LaporanView';
 import LoginView from './components/LoginView';
@@ -53,7 +54,8 @@ import {
   Sparkles,
   PanelLeftClose,
   PanelLeftOpen,
-  Search
+  Search,
+  ShoppingCart
 } from 'lucide-react';
 
 const LOCAL_STORAGE_KEY_STOCKS = 'sifp_stocks_store';
@@ -216,6 +218,7 @@ export default function App() {
   const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
   const [usages, setUsages] = useState<DailyUsage[]>([]);
   const [disposals, setDisposals] = useState<Disposal[]>([]);
+  const [posTransactions, setPosTransactions] = useState<PosTransaction[]>([]);
   const [reversedTransactionKeys, setReversedTransactionKeys] = useState<Set<string>>(new Set());
 
   // Expiration calibrators
@@ -241,12 +244,12 @@ export default function App() {
 
   // Role-based navigation: users only see modules relevant to their role.
   const ROLE_TAB_ACCESS: Record<AppRole, string[]> = {
-    admin: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'master', 'opening-reconciliation', 'users'],
+    admin: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'kasir', 'satellites', 'reports', 'master', 'opening-reconciliation', 'users'],
     dinkes: ['dashboard', 'receipts', 'disposals', 'ampra', 'reports'],
-    apj: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'opening-reconciliation'],
+    apj: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'kasir', 'satellites', 'reports', 'opening-reconciliation'],
     gudang: ['dashboard', 'receipts', 'disposals', 'ampra', 'satellites', 'reports'],
-    farmasi: ['dashboard', 'ampra', 'apotek', 'satellites', 'reports'],
-    unit: ['dashboard', 'ampra', 'satellites', 'reports']
+    farmasi: ['dashboard', 'ampra', 'apotek', 'kasir', 'satellites', 'reports'],
+    unit: ['dashboard', 'ampra', 'kasir', 'satellites', 'reports']
   };
 
   const canAccessTab = (tab: string) => ROLE_TAB_ACCESS[activeRole]?.includes(tab) ?? false;
@@ -285,6 +288,7 @@ export default function App() {
     { id: 'disposals', label: 'Retur, Rusak & Koreksi', short: 'Koreksi', icon: AlertTriangle, section: 'Transaksi Gudang' },
     { id: 'ampra', label: 'Distribusi (Ampra Unit)', short: 'Ampra', icon: ArrowRightLeft, section: 'Transaksi Gudang' },
     { id: 'apotek', label: 'Resep (Ruang Farmasi)', short: 'Resep', icon: Pill, section: 'Pelayanan & Pemakaian' },
+    { id: 'kasir', label: 'Kasir & POS Apotek', short: 'Kasir', icon: ShoppingCart, section: 'Pelayanan & Pemakaian' },
     { id: 'satellites', label: 'Pemakaian Harian Unit', short: 'Unit', icon: Database, section: 'Pelayanan & Pemakaian' },
     { id: 'reports', label: 'Laporan Terpadu', short: 'Laporan', icon: FileText, section: 'Pelaporan' },
     { id: 'master', label: 'Master Obat, BMHP & Unit', short: 'Master', icon: Database, section: 'Master Data' },
@@ -509,6 +513,17 @@ export default function App() {
         setUnits(updatedUnits);
       }, (error) => addNotification('error', `Data unit/jejaring gagal dimuat: ${error?.message || 'akses database ditolak'}`));
       unsubscribes.push(unsubUnits);
+
+      // 10. Real-time POS sales (Kasir Apotek)
+      const unsubPos = onSnapshot(collection(db, 'pos_sales'), (qSnap) => {
+        const updatedPos: PosTransaction[] = [];
+        qSnap.forEach((docSnap) => {
+          updatedPos.push(docSnap.data() as PosTransaction);
+        });
+        updatedPos.sort((a, b) => new Date(b.timestamp || b.date).getTime() - new Date(a.timestamp || a.date).getTime());
+        setPosTransactions(updatedPos);
+      });
+      unsubscribes.push(unsubPos);
     };
 
     setupDatabaseSubscription().catch(e => {
@@ -776,6 +791,34 @@ export default function App() {
     await handleReverseTransaction('usage', usageId, reason);
   };
 
+  const handleCheckoutPos = async (tx: PosTransaction): Promise<boolean> => {
+    try {
+      if (!supabase) throw new Error('Sistem database belum tersedia.');
+      const { error } = await supabase.rpc('process_pos_sale', { p_payload: tx });
+      if (error) throw error;
+      addNotification('success', `Pembayaran Kasir ${tx.id} berhasil disimpan${tx.deductStock ? ' dan stok dipotong otomatis' : ''}.`);
+      return true;
+    } catch (e: any) {
+      console.error(e);
+      addNotification('error', e?.message || 'Gagal menyimpan transaksi kasir.');
+      return false;
+    }
+  };
+
+  const handleVoidPos = async (txId: string, reason: string): Promise<boolean> => {
+    try {
+      if (!supabase) throw new Error('Sistem database belum tersedia.');
+      const { error } = await supabase.rpc('void_pos_sale', { p_id: txId, p_reason: reason });
+      if (error) throw error;
+      addNotification('info', `Nota ${txId} telah dibatalkan (Void) dan stok telah dikembalikan.`);
+      return true;
+    } catch (e: any) {
+      console.error(e);
+      addNotification('error', e?.message || 'Gagal membatalkan nota kasir.');
+      return false;
+    }
+  };
+
   if (!currentUser) {
     return (
       <>
@@ -973,6 +1016,25 @@ export default function App() {
               systemDate={systemDate}
               onNotify={addNotification}
               onNavigateChange={(view) => navigateToTab(view)}
+            />
+          )}
+
+          {activeTab === 'kasir' && canAccessTab('kasir') && (
+            <KasirApotekView
+              medicines={medicines}
+              stocks={stocks}
+              prescriptions={prescriptions}
+              receipts={receipts}
+              units={units}
+              posTransactions={posTransactions}
+              activeRole={activeRole}
+              activeUnitId={activeUnitId}
+              userName={userName}
+              systemDate={systemDate}
+              facilityTitle={systemConfig.headerTitle}
+              onCheckoutPos={handleCheckoutPos}
+              onVoidPos={handleVoidPos}
+              onNotify={addNotification}
             />
           )}
 

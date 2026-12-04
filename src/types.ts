@@ -148,6 +148,43 @@ export interface Disposal {
   timestamp: string;
 }
 
+export interface PosSaleItem {
+  medicineId: string;
+  medicineName: string;
+  unit: string;
+  qty: number;
+  costPrice: number; // HNA / Harga Pokok per satuan
+  sellPrice: number; // Harga Jual per satuan
+  tuslahFee: number; // Jasa tuslah / embalase
+  discountItem: number; // Diskon item (Rp)
+  batchNo?: string;
+}
+
+export interface PosTransaction {
+  id: string; // e.g. INV-20261204-001
+  date: string; // YYYY-MM-DD
+  timestamp: string;
+  unitId: string; // default 'ruang_farmasi'
+  saleType: 'OTC / Bebas' | 'Resep Dokter';
+  prescriptionId?: string;
+  customerName: string;
+  doctorName?: string;
+  paymentMethod: 'Tunai' | 'QRIS' | 'Debit / Transfer' | 'JKN / BPJS';
+  paymentRef?: string;
+  items: PosSaleItem[];
+  subtotal: number;
+  totalTuslah: number;
+  discountAmount: number;
+  taxAmount: number;
+  grandTotal: number;
+  amountPaid: number;
+  changeAmount: number;
+  deductStock: boolean;
+  cashierName: string;
+  notes?: string;
+  status: 'Lunas' | 'Void';
+}
+
 export type AppRole = 'admin' | 'dinkes' | 'apj' | 'gudang' | 'farmasi' | 'unit';
 
 export interface UserAccount {

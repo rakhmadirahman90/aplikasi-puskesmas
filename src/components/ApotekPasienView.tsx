@@ -297,6 +297,12 @@ export default function ApotekPasienView({
           </button>
           <span className="text-emerald-600 font-medium break-words min-w-0">&rarr; <span className="font-bold underline decoration-emerald-300">Pelayanan Resep Pasien</span> &rarr;</span>
           <button
+            onClick={() => onNavigateChange?.('kasir')}
+            className="text-emerald-800 hover:text-emerald-950 bg-emerald-100/80 border border-emerald-300 hover:bg-emerald-200 px-2.5 py-0.5 rounded transition-colors flex items-center gap-1 font-bold"
+          >
+            Kasir & POS Apotek &rarr;
+          </button>
+          <button
             onClick={() => onNavigateChange?.('reports')}
             className="text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2 py-0.5 rounded transition-colors flex items-center gap-1 font-semibold"
           >

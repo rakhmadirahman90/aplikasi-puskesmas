@@ -280,6 +280,10 @@ function loadLocal(name: string): Array<{ id: string; data: () => any }> {
     const rows = getLocalCollection('disposals', []);
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
+  if (name === 'pos_sales') {
+    const rows = getLocalCollection('pos_sales', []);
+    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+  }
   if (name === 'system') {
     const cfg = getLocalCollection('system', {
       headerTitle: 'Sistem Informasi Farmasi Puskesmas',
@@ -494,6 +498,69 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
       saveLocalDoc({ type: 'document', collection: 'disposals', id: disp.id }, disp);
       return { data: { ok: true }, error: null };
     }
+    if (fnName === 'process_pos_sale') {
+      const tx = args.p_payload;
+      saveLocalDoc({ type: 'document', collection: 'pos_sales', id: tx.id }, tx);
+      if (tx.deductStock) {
+        const stocks = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+        const uId = tx.unitId || 'ruang_farmasi';
+        stocks[uId] = { ...(stocks[uId] || {}) };
+        for (const item of tx.items || []) {
+          const qty = Number(item.qty || 0);
+          if (qty <= 0) continue;
+          const cur = stocks[uId][item.medicineId] || { total: 0, batches: [] };
+          let rem = qty;
+          const batches = [...(cur.batches || [])]
+            .map((b: any) => ({ ...b }))
+            .sort((a, b) => String(a.expDate).localeCompare(String(b.expDate)));
+          for (const b of batches) {
+            if (rem <= 0) break;
+            const take = Math.min(rem, Number(b.quantity || 0));
+            if (take > 0) {
+              b.quantity -= take;
+              rem -= take;
+            }
+          }
+          stocks[uId][item.medicineId] = {
+            ...cur,
+            total: Math.max(0, Number(cur.total || 0) - qty),
+            batches: batches.filter((b) => Number(b.quantity) > 0)
+          };
+        }
+        setLocalCollection('stocks', stocks);
+      }
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'void_pos_sale') {
+      const sales = [...getLocalCollection<any[]>('pos_sales', [])];
+      const idx = sales.findIndex((s) => s.id === args.p_id);
+      if (idx >= 0 && sales[idx].status !== 'Void') {
+        const target = {
+          ...sales[idx],
+          status: 'Void',
+          notes: `${sales[idx].notes ? sales[idx].notes + ' | ' : ''}VOID: ${args.p_reason || ''}`
+        };
+        sales[idx] = target;
+        setLocalCollection('pos_sales', sales);
+
+        if (target.deductStock) {
+          const stocks = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+          const uId = target.unitId || 'ruang_farmasi';
+          stocks[uId] = { ...(stocks[uId] || {}) };
+          for (const item of target.items || []) {
+            const qty = Number(item.qty || 0);
+            if (qty <= 0) continue;
+            const cur = stocks[uId][item.medicineId] || { total: 0, batches: [] };
+            stocks[uId][item.medicineId] = {
+              ...cur,
+              total: Number(cur.total || 0) + qty
+            };
+          }
+          setLocalCollection('stocks', stocks);
+        }
+      }
+      return { data: { ok: true }, error: null };
+    }
     if (fnName === 'reverse_transaction_atomic') {
       const reversals = [...getLocalCollection<any[]>('reversals', [])];
       reversals.push({
@@ -517,7 +584,7 @@ export const supabase = rawSupabase
       get(target, prop, receiver) {
         if (prop === 'rpc') {
           return async (fnName: string, args?: any) => {
-            if (isSupabaseOffline) {
+            if (isSupabaseOffline || fnName === 'process_pos_sale' || fnName === 'void_pos_sale') {
               return handleLocalRpc(fnName, args);
             }
             try {
@@ -660,6 +727,9 @@ async function load(name: string) {
       const i = await s.from(c.item).select('*');
       const itemRows = i.error ? [] : asArray(i.data);
       return asArray(h.data).map((r: any) => ({ id: r.id, data: () => convertCompound(name, r, itemRows) }));
+    }
+    if (name === 'pos_sales') {
+      return loadLocal('pos_sales');
     }
     if (name === 'system') {
       const { data, error } = await s.from('system_config').select('config').eq('id', 'config').maybeSingle();
