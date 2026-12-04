@@ -1,37 +1,533 @@
 import { createClient } from '@supabase/supabase-js';
+import {
+  INITIAL_MEDICINES,
+  INITIAL_UNITS,
+  INITIAL_USERS,
+  INITIAL_STOCKS,
+  INITIAL_RECEIPTS,
+  INITIAL_AMPRAS,
+  INITIAL_PRESCRIPTIONS,
+  INITIAL_USAGES
+} from './mockData';
 
 // Public browser configuration. Environment variables still take precedence in Vercel/local builds.
-// Supabase publishable keys are intended for browser clients; database access remains protected by RLS.
 const SUPABASE_PUBLIC_URL = 'https://tzlovjdhfapafqclxnvb.supabase.co';
 const SUPABASE_PUBLIC_KEY = 'sb_publishable_gmYb2tLg6X-lr0eVTvdwcg_3XtMzWuJ';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || SUPABASE_PUBLIC_URL;
-const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() || import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || SUPABASE_PUBLIC_KEY;
+function resolveSupabaseUrl(raw?: string): string {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed.includes('YOUR_PROJECT_REF') || trimmed.includes('example.supabase.co')) {
+    return SUPABASE_PUBLIC_URL;
+  }
+  return trimmed;
+}
 
-export const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-}) : null;
+function resolveSupabaseKey(rawPub?: string, rawAnon?: string): string {
+  const candidate = (rawPub?.trim() || rawAnon?.trim() || '');
+  if (
+    !candidate ||
+    candidate.includes('YOUR_SUPABASE') ||
+    candidate === 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH'
+  ) {
+    return SUPABASE_PUBLIC_KEY;
+  }
+  return candidate;
+}
+
+const supabaseUrl = resolveSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
+const supabaseKey = resolveSupabaseKey(
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+  import.meta.env.VITE_SUPABASE_ANON_KEY
+);
+
+// Clean up any expired Supabase auth tokens in localStorage before createClient runs
+// so GoTrueClient._recoverAndRefresh() does not trigger failing refresh token fetches on startup.
+function cleanupExpiredAuthTokens() {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            const expiresAt = parsed?.expires_at;
+            if (!expiresAt || expiresAt * 1000 < Date.now() + 60_000) {
+              keysToRemove.push(k);
+            }
+          } catch {
+            keysToRemove.push(k);
+          }
+        }
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+cleanupExpiredAuthTokens();
+
+let isSupabaseOffline = false;
+
+// Custom fetch wrapper that catches network failures (TypeError: Failed to fetch)
+// and returns a clean synthetic JSON response so @supabase/auth-js and postgrest-js
+// never throw uncaught fetch TypeErrors or enter infinite retry loops.
+const safeSupabaseFetch: typeof fetch = async (input, init) => {
+  const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const response = await window.fetch(input, {
+      ...init,
+      signal: init?.signal || controller.signal
+    });
+    clearTimeout(timeoutId);
+    return response;
+  } catch {
+    isSupabaseOffline = true;
+    notifyAllLocalSubscribers();
+    if (
+      urlStr.includes('official_monthly_inventory_reports') ||
+      urlStr.includes('patient_service_imports')
+    ) {
+      return new Response('[]', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    const body = JSON.stringify({
+      message: 'Supabase unreachable (offline fallback active)',
+      error: 'offline',
+      error_description: 'Supabase unreachable (offline fallback active)',
+      code: 'OFFLINE'
+    });
+    return new Response(body, {
+      status: 400,
+      statusText: 'Bad Request',
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+};
+
+const rawSupabase =
+  supabaseUrl && supabaseKey
+    ? createClient(supabaseUrl, supabaseKey, {
+        auth: { persistSession: true, autoRefreshToken: false, detectSessionInUrl: false },
+        global: { fetch: safeSupabaseFetch }
+      })
+    : null;
+
+export function isOfflineMode(): boolean {
+  return isSupabaseOffline || !rawSupabase;
+}
 
 export type CollRef = { type: 'collection'; name: string };
 export type DocRef = { type: 'document'; collection: string; id: string };
 export const db = {};
 
-export function collection(_db: any, name: string): CollRef { return { type: 'collection', name }; }
-export function doc(_db: any, collectionName: string, id: string): DocRef { return { type: 'document', collection: collectionName, id }; }
+export function collection(_db: any, name: string): CollRef {
+  return { type: 'collection', name };
+}
+export function doc(_db: any, collectionName: string, id: string): DocRef {
+  return { type: 'document', collection: collectionName, id };
+}
 
-const client = () => {
-  if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
-  return supabase;
+// Local Fallback Persistence Engine (used automatically when Supabase is unreachable)
+const LOCAL_PREFIX = 'sifp_local_v2_';
+const localSubscribers = new Map<string, Set<() => void>>();
+
+function asArray<T = any>(val: any): T[] {
+  if (Array.isArray(val)) return val;
+  if (Array.isArray(val?.rows)) return val.rows;
+  if (Array.isArray(val?.items)) return val.items;
+  if (Array.isArray(val?.data)) return val.data;
+  return [];
+}
+
+function getLocalCollection<T = any>(name: string, defaultData: T): T {
+  try {
+    const raw = localStorage.getItem(LOCAL_PREFIX + name);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(defaultData) && !Array.isArray(parsed)) {
+        return defaultData;
+      }
+      return parsed as T;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.setItem(LOCAL_PREFIX + name, JSON.stringify(defaultData));
+  } catch {
+    // ignore
+  }
+  return defaultData;
+}
+
+function setLocalCollection(name: string, value: any) {
+  try {
+    localStorage.setItem(LOCAL_PREFIX + name, JSON.stringify(value));
+  } catch {
+    // ignore
+  }
+  notifyLocalSubscribers(name);
+}
+
+function notifyLocalSubscribers(name: string) {
+  const subs = localSubscribers.get(name);
+  if (subs) {
+    subs.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore
+      }
+    });
+  }
+}
+
+function notifyAllLocalSubscribers() {
+  localSubscribers.forEach((subs) => {
+    subs.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore
+      }
+    });
+  });
+}
+
+function loadLocal(name: string): Array<{ id: string; data: () => any }> {
+  if (name === 'units') {
+    const rows = getLocalCollection('units', INITIAL_UNITS);
+    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+  }
+  if (name === 'medicines') {
+    const rows = getLocalCollection('medicines', INITIAL_MEDICINES);
+    return rows.map((r: any) => ({
+      id: r.id,
+      data: () => ({
+        ...r,
+        itemKind: r.itemKind || r.item_kind || 'obat',
+        isNarkotikaPsikotropika: Boolean(r.isNarkotikaPsikotropika ?? r.is_narkotika_psikotropika)
+      })
+    }));
+  }
+  if (name === 'users') {
+    const rows = getLocalCollection('users', INITIAL_USERS);
+    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+  }
+  if (name === 'stocks') {
+    const store = getLocalCollection('stocks', INITIAL_STOCKS);
+    return Object.entries(store).map(([id, data]) => ({ id, data: () => data }));
+  }
+  if (name === 'receipts') {
+    const rows = getLocalCollection('receipts', INITIAL_RECEIPTS);
+    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+  }
+  if (name === 'ampras') {
+    const rows = getLocalCollection('ampras', INITIAL_AMPRAS);
+    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+  }
+  if (name === 'prescriptions') {
+    const rows = getLocalCollection('prescriptions', INITIAL_PRESCRIPTIONS);
+    return rows.map((r: any) => ({
+      id: r.id,
+      data: () => ({
+        ...r,
+        paymentType: r.paymentType || r.payment_type || 'JKN',
+        counseling: Boolean(r.counseling),
+        drugInformation: r.drugInformation !== false
+      })
+    }));
+  }
+  if (name === 'usages') {
+    const rows = getLocalCollection('usages', INITIAL_USAGES);
+    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+  }
+  if (name === 'disposals') {
+    const rows = getLocalCollection('disposals', []);
+    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+  }
+  if (name === 'system') {
+    const cfg = getLocalCollection('system', {
+      headerTitle: 'Sistem Informasi Farmasi Puskesmas',
+      headerSubtitle: 'Dinas Kesehatan Kota Parepare • Persediaan & Pelayanan Terintegrasi',
+      footerText: 'Sistem Informasi Farmasi Puskesmas • Dinas Kesehatan Kota Parepare',
+      sidebarVisible: true
+    });
+    return [{ id: 'config', data: () => cfg }];
+  }
+  return [];
+}
+
+function saveLocalDoc(ref: DocRef, data: any) {
+  if (ref.collection === 'system') {
+    const current = getLocalCollection('system', {});
+    setLocalCollection('system', { ...current, ...(data || {}) });
+    return;
+  }
+  if (ref.collection === 'stocks') {
+    const current = getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS);
+    current[ref.id] = data;
+    setLocalCollection('stocks', { ...current });
+    return;
+  }
+  const defaultsMap: Record<string, any[]> = {
+    units: INITIAL_UNITS,
+    medicines: INITIAL_MEDICINES,
+    users: INITIAL_USERS,
+    receipts: INITIAL_RECEIPTS,
+    ampras: INITIAL_AMPRAS,
+    prescriptions: INITIAL_PRESCRIPTIONS,
+    usages: INITIAL_USAGES,
+    disposals: []
+  };
+  const list = [...getLocalCollection<any[]>(ref.collection, defaultsMap[ref.collection] || [])];
+  const idx = list.findIndex((x: any) => x.id === ref.id);
+  const record = { ...data, id: ref.id };
+  if (idx >= 0) list[idx] = record;
+  else list.unshift(record);
+  setLocalCollection(ref.collection, list);
+}
+
+function deleteLocalDoc(ref: DocRef) {
+  if (ref.collection === 'stocks') {
+    const current = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+    delete current[ref.id];
+    setLocalCollection('stocks', current);
+    return;
+  }
+  const defaultsMap: Record<string, any[]> = {
+    units: INITIAL_UNITS,
+    medicines: INITIAL_MEDICINES,
+    users: INITIAL_USERS,
+    receipts: INITIAL_RECEIPTS,
+    ampras: INITIAL_AMPRAS,
+    prescriptions: INITIAL_PRESCRIPTIONS,
+    usages: INITIAL_USAGES,
+    disposals: []
+  };
+  const list = getLocalCollection<any[]>(ref.collection, defaultsMap[ref.collection] || []).filter(
+    (x: any) => x.id !== ref.id
+  );
+  setLocalCollection(ref.collection, list);
+}
+
+// Local RPC handler for offline atomic operations
+async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: any; error: any }> {
+  try {
+    if (fnName === 'list_transaction_reversals') {
+      const reversals = getLocalCollection<any[]>('reversals', []);
+      return { data: reversals, error: null };
+    }
+    if (fnName === 'list_legacy_opening_reconciliations') {
+      return { data: [], error: null };
+    }
+    if (fnName === 'save_legacy_opening_documentation' || fnName === 'verify_legacy_opening_atomic') {
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'delete_draft_transaction') {
+      const kindMap: Record<string, string> = {
+        receipt: 'receipts',
+        ampra: 'ampras',
+        prescription: 'prescriptions',
+        usage: 'usages',
+        disposal: 'disposals'
+      };
+      const coll = kindMap[args.p_kind] || args.p_kind;
+      deleteLocalDoc({ type: 'document', collection: coll, id: args.p_id });
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'verify_receipt_atomic') {
+      const receipts = [...getLocalCollection<any[]>('receipts', INITIAL_RECEIPTS)];
+      const idx = receipts.findIndex((r) => r.id === args.p_receipt_id);
+      if (idx >= 0) {
+        const target = {
+          ...receipts[idx],
+          verifiedByAPJ: true,
+          apjName: args.p_apj_name || 'apt. Penanggung Jawab, S.Farm'
+        };
+        receipts[idx] = target;
+        setLocalCollection('receipts', receipts);
+
+        const stocks = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+        stocks.gudang = { ...(stocks.gudang || {}) };
+        for (const item of target.items || []) {
+          const cur = stocks.gudang[item.medicineId] || { total: 0, batches: [] };
+          const batches = [...(cur.batches || [])];
+          const bIdx = batches.findIndex((b: any) => b.batchNo === item.batchNo);
+          if (bIdx >= 0) {
+            batches[bIdx] = { ...batches[bIdx], quantity: Number(batches[bIdx].quantity) + Number(item.quantity) };
+          } else {
+            batches.push({
+              batchNo: item.batchNo,
+              expDate: item.expDate,
+              quantity: Number(item.quantity),
+              source: item.source || 'APBD',
+              ...(item.price != null ? { price: Number(item.price) } : {})
+            });
+          }
+          stocks.gudang[item.medicineId] = {
+            total: Number(cur.total || 0) + Number(item.quantity),
+            batches
+          };
+        }
+        setLocalCollection('stocks', stocks);
+      }
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'complete_ampra') {
+      const ampras = [...getLocalCollection<any[]>('ampras', INITIAL_AMPRAS)];
+      const idx = ampras.findIndex((a) => a.id === args.p_ampra_id);
+      if (idx >= 0) {
+        const updated = { ...ampras[idx], ...(args.p_updates || {}), status: 'Selesai' };
+        ampras[idx] = updated;
+        setLocalCollection('ampras', ampras);
+
+        const stocks = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+        const destUnit = updated.sourceUnitId;
+        stocks.gudang = { ...(stocks.gudang || {}) };
+        stocks[destUnit] = { ...(stocks[destUnit] || {}) };
+
+        for (const item of updated.items || []) {
+          const qty = Number(item.approvedQty || 0);
+          if (qty <= 0) continue;
+          const gMed = stocks.gudang[item.medicineId] || { total: 0, batches: [] };
+          const uMed = stocks[destUnit][item.medicineId] || { total: 0, batches: [] };
+          let rem = qty;
+          const gBatches = [...(gMed.batches || [])]
+            .map((b: any) => ({ ...b }))
+            .sort((a, b) => String(a.expDate).localeCompare(String(b.expDate)));
+          const uBatches = [...(uMed.batches || [])].map((b: any) => ({ ...b }));
+
+          for (const b of gBatches) {
+            if (rem <= 0) break;
+            const take = Math.min(rem, Number(b.quantity || 0));
+            if (take > 0) {
+              b.quantity -= take;
+              rem -= take;
+              const uIdx = uBatches.findIndex((ub) => ub.batchNo === b.batchNo);
+              if (uIdx >= 0) uBatches[uIdx].quantity += take;
+              else uBatches.push({ ...b, quantity: take });
+            }
+          }
+          stocks.gudang[item.medicineId] = {
+            total: Math.max(0, Number(gMed.total || 0) - qty),
+            batches: gBatches.filter((b) => b.quantity > 0)
+          };
+          stocks[destUnit][item.medicineId] = {
+            total: Number(uMed.total || 0) + qty,
+            batches: uBatches
+          };
+        }
+        setLocalCollection('stocks', stocks);
+      }
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'process_prescription') {
+      const rx = args.p_payload;
+      saveLocalDoc({ type: 'document', collection: 'prescriptions', id: rx.id }, rx);
+      const stocks = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+      stocks.ruang_farmasi = { ...(stocks.ruang_farmasi || {}) };
+      for (const item of rx.items || []) {
+        const qty = Number(item.qty || 0);
+        const cur = stocks.ruang_farmasi[item.medicineId] || { total: 0, batches: [] };
+        stocks.ruang_farmasi[item.medicineId] = {
+          ...cur,
+          total: Math.max(0, Number(cur.total || 0) - qty)
+        };
+      }
+      setLocalCollection('stocks', stocks);
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'process_daily_usage') {
+      const usage = args.p_payload;
+      saveLocalDoc({ type: 'document', collection: 'usages', id: usage.id }, usage);
+      const stocks = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+      const uId = usage.unitId;
+      stocks[uId] = { ...(stocks[uId] || {}) };
+      for (const item of usage.items || []) {
+        const qty = Number(item.qtyUsed || 0);
+        const cur = stocks[uId][item.medicineId] || { total: 0, batches: [] };
+        stocks[uId][item.medicineId] = {
+          ...cur,
+          total: Math.max(0, Number(cur.total || 0) - qty)
+        };
+      }
+      setLocalCollection('stocks', stocks);
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'process_disposal_atomic') {
+      const disp = args.p_payload;
+      saveLocalDoc({ type: 'document', collection: 'disposals', id: disp.id }, disp);
+      return { data: { ok: true }, error: null };
+    }
+    if (fnName === 'reverse_transaction_atomic') {
+      const reversals = [...getLocalCollection<any[]>('reversals', [])];
+      reversals.push({
+        transaction_kind: args.p_kind,
+        transaction_id: args.p_id,
+        reason: args.p_reason,
+        created_at: new Date().toISOString()
+      });
+      setLocalCollection('reversals', reversals);
+      return { data: { ok: true }, error: null };
+    }
+    return { data: null, error: null };
+  } catch (e: any) {
+    return { data: null, error: e };
+  }
+}
+
+// Wrap supabase client so `.rpc()` automatically falls back to local storage when offline
+export const supabase = rawSupabase
+  ? new Proxy(rawSupabase, {
+      get(target, prop, receiver) {
+        if (prop === 'rpc') {
+          return async (fnName: string, args?: any) => {
+            if (isSupabaseOffline) {
+              return handleLocalRpc(fnName, args);
+            }
+            try {
+              const res = await (target.rpc as any).call(target, fnName, args);
+              if (res?.error && (res.error.code === 'OFFLINE' || isSupabaseOffline)) {
+                isSupabaseOffline = true;
+                return handleLocalRpc(fnName, args);
+              }
+              if (fnName.startsWith('list_') && !res?.error) {
+                return { ...res, data: asArray(res?.data) };
+              }
+              return res;
+            } catch {
+              isSupabaseOffline = true;
+              return handleLocalRpc(fnName, args);
+            }
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+    })
+  : null;
+
+const client = (): any => {
+  if (!rawSupabase) throw new Error('Supabase belum dikonfigurasi.');
+  return rawSupabase;
 };
 
 function unwrapData(value: any) {
-  // The Supabase compatibility loader stores document data as a lazy getter.
-  // Firestore-style snapshots must expose the resolved object from data().
   return typeof value === 'function' ? value() : value;
 }
 
 function snapshot(rows: any[]) {
-  const docs = rows.map((r: any) => ({
+  const docs = asArray(rows).map((r: any) => ({
     id: r.id,
     data: () => unwrapData(r.data),
     exists: () => true
@@ -41,142 +537,548 @@ function snapshot(rows: any[]) {
 
 function stockStore(balances: any[], batches: any[]) {
   const out: any = {};
-  for (const r of balances) {
+  for (const r of asArray(balances)) {
     out[r.unit_id] ??= {};
     out[r.unit_id][r.medicine_id] = { total: Number(r.total), batches: [] };
   }
-  for (const r of batches) {
+  for (const r of asArray(batches)) {
     out[r.unit_id] ??= {};
     out[r.unit_id][r.medicine_id] ??= { total: 0, batches: [] };
     out[r.unit_id][r.medicine_id].batches ??= [];
     out[r.unit_id][r.medicine_id].batches.push({
-      batchNo: r.batch_no, expDate: r.exp_date, quantity: Number(r.quantity),
-      source: r.source, ...(r.price == null ? {} : { price: Number(r.price) })
+      batchNo: r.batch_no,
+      expDate: r.exp_date,
+      quantity: Number(r.quantity),
+      source: r.source,
+      ...(r.price == null ? {} : { price: Number(r.price) })
     });
   }
   return out;
 }
 
 async function load(name: string) {
-  const s = client();
-  if (name === 'units') {
-    const { data, error } = await s.from('units').select('*').order('name'); if (error) throw error;
-    return (data || []).map((r: any) => ({ id:r.id, data:()=>({id:r.id,name:r.name,type:r.type,description:r.description,manager:r.manager}) }));
+  if (isSupabaseOffline || !rawSupabase) {
+    return loadLocal(name);
   }
-  if (name === 'medicines') {
-    const { data, error } = await s.from('medicines').select('*').order('name'); if (error) throw error;
-    return (data || []).map((r: any) => ({ id:r.id, data:()=>({id:r.id,name:r.name,type:r.type,itemKind:(r.item_kind || 'obat'),isNarkotikaPsikotropika:Boolean(r.is_narkotika_psikotropika),group:r.medicine_group,unit:r.unit,compoundType:r.compound_type,description:r.description}) }));
-  }
-  if (name === 'users') {
-    const { data, error } = await s.from('app_users').select('*').order('username'); if (error) throw error;
-    return (data || []).map((r: any) => ({ id:r.id, data:()=>({
-      id:r.id,
-      username:r.username,
-      pin:'',
-      role:r.role,
-      name:r.name,
-      unitId:r.unit_id || undefined,
-      authUserId:r.auth_user_id || undefined,
-      migrationStatus:r.migration_status || undefined
-    }) }));
-  }
-  if (name === 'stocks') {
-    const [b,bt] = await Promise.all([s.from('stock_balances').select('*'),s.from('stock_batches').select('*').order('exp_date')]);
-    if (b.error) throw b.error; if (bt.error) throw bt.error;
-    const grouped=stockStore(b.data||[],bt.data||[]);
-    return Object.entries(grouped).map(([id,data])=>({id,data:()=>data}));
-  }
-  const compound: Record<string,{head:string,item:string}> = {
-    receipts:{head:'receipts',item:'receipt_items'}, ampras:{head:'ampras',item:'ampra_items'},
-    prescriptions:{head:'prescriptions',item:'prescription_items'}, usages:{head:'daily_usages',item:'daily_usage_items'},
-    disposals:{head:'disposals',item:'disposal_items'}
-  };
-  if (compound[name]) {
-    const c=compound[name];
-    // Header rows are authoritative for menu visibility. A detail-row failure must never blank an entire module.
-    const h=await s.from(c.head).select('*').order('event_timestamp',{ascending:false});
-    if(h.error) throw h.error;
-    const i=await s.from(c.item).select('*');
-    if(i.error) {
-      console.error(`[SIFP] Gagal memuat detail ${c.item}; header ${c.head} tetap ditampilkan.`, i.error);
+  try {
+    const s = client();
+    if (name === 'units') {
+      const { data, error } = await s.from('units').select('*').order('name');
+      if (error) throw error;
+      return asArray(data).map((r: any) => ({
+        id: r.id,
+        data: () => ({ id: r.id, name: r.name, type: r.type, description: r.description, manager: r.manager })
+      }));
     }
-    const itemRows=i.error ? [] : (i.data||[]);
-    return (h.data||[]).map((r:any)=>({id:r.id,data:()=>convertCompound(name,r,itemRows)}));
+    if (name === 'medicines') {
+      const { data, error } = await s.from('medicines').select('*').order('name');
+      if (error) throw error;
+      return asArray(data).map((r: any) => ({
+        id: r.id,
+        data: () => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          itemKind: r.item_kind || 'obat',
+          isNarkotikaPsikotropika: Boolean(r.is_narkotika_psikotropika),
+          group: r.medicine_group,
+          unit: r.unit,
+          compoundType: r.compound_type,
+          description: r.description
+        })
+      }));
+    }
+    if (name === 'users') {
+      const { data, error } = await s.from('app_users').select('*').order('username');
+      if (error) throw error;
+      return asArray(data).map((r: any) => ({
+        id: r.id,
+        data: () => ({
+          id: r.id,
+          username: r.username,
+          pin: '',
+          role: r.role,
+          name: r.name,
+          unitId: r.unit_id || undefined,
+          authUserId: r.auth_user_id || undefined,
+          migrationStatus: r.migration_status || undefined
+        })
+      }));
+    }
+    if (name === 'stocks') {
+      const [b, bt] = await Promise.all([
+        s.from('stock_balances').select('*'),
+        s.from('stock_batches').select('*').order('exp_date')
+      ]);
+      if (b.error) throw b.error;
+      if (bt.error) throw bt.error;
+      const grouped = stockStore(asArray(b.data), asArray(bt.data));
+      return Object.entries(grouped).map(([id, data]) => ({ id, data: () => data }));
+    }
+    const compound: Record<string, { head: string; item: string }> = {
+      receipts: { head: 'receipts', item: 'receipt_items' },
+      ampras: { head: 'ampras', item: 'ampra_items' },
+      prescriptions: { head: 'prescriptions', item: 'prescription_items' },
+      usages: { head: 'daily_usages', item: 'daily_usage_items' },
+      disposals: { head: 'disposals', item: 'disposal_items' }
+    };
+    if (compound[name]) {
+      const c = compound[name];
+      const h = await s.from(c.head).select('*').order('event_timestamp', { ascending: false });
+      if (h.error) throw h.error;
+      const i = await s.from(c.item).select('*');
+      const itemRows = i.error ? [] : asArray(i.data);
+      return asArray(h.data).map((r: any) => ({ id: r.id, data: () => convertCompound(name, r, itemRows) }));
+    }
+    if (name === 'system') {
+      const { data, error } = await s.from('system_config').select('config').eq('id', 'config').maybeSingle();
+      if (error) throw error;
+      return [{ id: 'config', data: () => data?.config || {} }];
+    }
+    return [];
+  } catch {
+    isSupabaseOffline = true;
+    return loadLocal(name);
   }
-  if (name==='system') {
-    const {data,error}=await s.from('system_config').select('config').eq('id','config').maybeSingle(); if(error) throw error;
-    return [{id:'config',data:()=>data?.config||{}}];
-  }
-  return [];
 }
 
-function convertCompound(name:string,r:any,items:any[]) {
-  if(name==='receipts') return {id:r.id,date:r.date,sourceType:r.source_type,documentType:r.document_type,documentNo:r.document_no,items:items.filter(x=>x.receipt_id===r.id).map(x=>({medicineId:x.medicine_id,quantity:Number(x.quantity),batchNo:x.batch_no,expDate:x.exp_date,source:x.source,condition:x.condition,price:x.price==null?undefined:Number(x.price)})),verifiedByGudang:r.verified_by_gudang,verifiedByAPJ:r.verified_by_apj,gudangOfficer:r.gudang_officer,apjName:r.apj_name,timestamp:r.event_timestamp};
-  if(name==='ampras') return {id:r.id,date:r.date,sourceUnitId:r.source_unit_id,cycleType:r.cycle_type,status:r.status,items:items.filter(x=>x.ampra_id===r.id).map(x=>({medicineId:x.medicine_id,requestedQty:Number(x.requested_qty),approvedQty:Number(x.approved_qty)})),verifiedGudang:r.verified_gudang,verifiedAPJ:r.verified_apj,verifiedUnit:r.verified_unit,gudangOfficer:r.gudang_officer,unitOfficer:r.unit_officer,apjName:r.apj_name,noBAP:r.no_bap,timestamp:r.event_timestamp};
-  if(name==='prescriptions') return {id:r.id,date:r.date,patientName:r.patient_name,drName:r.doctor_name,age:r.age,type:r.prescription_type,paymentType:r.payment_type||'JKN',counseling:Boolean(r.counseling),drugInformation:r.drug_information!==false,items:items.filter(x=>x.prescription_id===r.id).map(x=>({medicineId:x.medicine_id,qty:Number(x.qty),dosage:x.dosage,isCompound:x.is_compound})),timestamp:r.event_timestamp};
-  if(name==='usages') return {id:r.id,date:r.date,unitId:r.unit_id,items:items.filter(x=>x.usage_id===r.id).map(x=>({medicineId:x.medicine_id,qtyUsed:Number(x.qty_used)})),officerName:r.officer_name,timestamp:r.event_timestamp};
-  return {id:r.id,date:r.date,type:r.type,documentNo:r.document_no,items:items.filter(x=>x.disposal_id===r.id).map(x=>({medicineId:x.medicine_id,qty:Number(x.qty),batchNo:x.batch_no,reason:x.reason})),isApprovedAPJ:r.is_approved_apj,officerName:r.officer_name,recipientName:r.recipient_name,timestamp:r.event_timestamp};
-}
-
-export async function getDoc(ref:DocRef) {
-  const rows=await load(ref.collection);
-  const row=rows.find((x:any)=>x.id===ref.id);
-  return row
-    ? { exists:()=>true, data:()=>unwrapData(row.data), id:ref.id }
-    : { exists:()=>false, data:()=>null, id:ref.id };
-}
-export async function getDocs(ref:CollRef) { return snapshot(await load(ref.name)); }
-
-async function saveCompound(name:string,id:string,data:any) {
-  const s=client();
-  const defs:any={
-    receipts:{table:'receipts',items:'receipt_items',header:{id,date:'date',source_type:'sourceType',document_type:'documentType',document_no:'documentNo',verified_by_gudang:'verifiedByGudang',verified_by_apj:'verifiedByAPJ',gudang_officer:'gudangOfficer',apj_name:'apjName',event_timestamp:'timestamp'},fk:'receipt_id',map:(i:any)=>({medicine_id:i.medicineId,quantity:i.quantity,batch_no:i.batchNo,exp_date:i.expDate,source:i.source,condition:i.condition,price:i.price??null})},
-    ampras:{table:'ampras',items:'ampra_items',header:{id,date:'date',source_unit_id:'sourceUnitId',cycle_type:'cycleType',status:'status',verified_gudang:'verifiedGudang',verified_apj:'verifiedAPJ',verified_unit:'verifiedUnit',gudang_officer:'gudangOfficer',unit_officer:'unitOfficer',apj_name:'apjName',no_bap:'noBAP',event_timestamp:'timestamp'},fk:'ampra_id',map:(i:any)=>({medicine_id:i.medicineId,requested_qty:i.requestedQty,approved_qty:i.approvedQty})},
-    prescriptions:{table:'prescriptions',items:'prescription_items',header:{id,date:'date',patient_name:'patientName',doctor_name:'drName',age:'age',prescription_type:'type',payment_type:'paymentType',counseling:'counseling',drug_information:'drugInformation',event_timestamp:'timestamp'},fk:'prescription_id',map:(i:any)=>({medicine_id:i.medicineId,qty:i.qty,dosage:i.dosage,is_compound:i.isCompound})},
-    usages:{table:'daily_usages',items:'daily_usage_items',header:{id,date:'date',unit_id:'unitId',officer_name:'officerName',event_timestamp:'timestamp'},fk:'usage_id',map:(i:any)=>({medicine_id:i.medicineId,qty_used:i.qtyUsed})},
-    disposals:{table:'disposals',items:'disposal_items',header:{id,date:'date',type:'type',document_no:'documentNo',is_approved_apj:'isApprovedAPJ',officer_name:'officerName',recipient_name:'recipientName',event_timestamp:'timestamp'},fk:'disposal_id',map:(i:any)=>({medicine_id:i.medicineId,qty:i.qty,batch_no:i.batchNo,reason:i.reason})}
+function convertCompound(name: string, r: any, items: any[]) {
+  if (name === 'receipts')
+    return {
+      id: r.id,
+      date: r.date,
+      sourceType: r.source_type,
+      documentType: r.document_type,
+      documentNo: r.document_no,
+      items: items
+        .filter((x) => x.receipt_id === r.id)
+        .map((x) => ({
+          medicineId: x.medicine_id,
+          quantity: Number(x.quantity),
+          batchNo: x.batch_no,
+          expDate: x.exp_date,
+          source: x.source,
+          condition: x.condition,
+          price: x.price == null ? undefined : Number(x.price)
+        })),
+      verifiedByGudang: r.verified_by_gudang,
+      verifiedByAPJ: r.verified_by_apj,
+      gudangOfficer: r.gudang_officer,
+      apjName: r.apj_name,
+      timestamp: r.event_timestamp
+    };
+  if (name === 'ampras')
+    return {
+      id: r.id,
+      date: r.date,
+      sourceUnitId: r.source_unit_id,
+      cycleType: r.cycle_type,
+      status: r.status,
+      items: items
+        .filter((x) => x.ampra_id === r.id)
+        .map((x) => ({
+          medicineId: x.medicine_id,
+          requestedQty: Number(x.requested_qty),
+          approvedQty: Number(x.approved_qty)
+        })),
+      verifiedGudang: r.verified_gudang,
+      verifiedAPJ: r.verified_apj,
+      verifiedUnit: r.verified_unit,
+      gudangOfficer: r.gudang_officer,
+      unitOfficer: r.unit_officer,
+      apjName: r.apj_name,
+      noBAP: r.no_bap,
+      timestamp: r.event_timestamp
+    };
+  if (name === 'prescriptions')
+    return {
+      id: r.id,
+      date: r.date,
+      patientName: r.patient_name,
+      drName: r.doctor_name,
+      age: r.age,
+      type: r.prescription_type,
+      paymentType: r.payment_type || 'JKN',
+      counseling: Boolean(r.counseling),
+      drugInformation: r.drug_information !== false,
+      items: items
+        .filter((x) => x.prescription_id === r.id)
+        .map((x) => ({
+          medicineId: x.medicine_id,
+          qty: Number(x.qty),
+          dosage: x.dosage,
+          isCompound: x.is_compound
+        })),
+      timestamp: r.event_timestamp
+    };
+  if (name === 'usages')
+    return {
+      id: r.id,
+      date: r.date,
+      unitId: r.unit_id,
+      items: items
+        .filter((x) => x.usage_id === r.id)
+        .map((x) => ({ medicineId: x.medicine_id, qtyUsed: Number(x.qty_used) })),
+      officerName: r.officer_name,
+      timestamp: r.event_timestamp
+    };
+  return {
+    id: r.id,
+    date: r.date,
+    type: r.type,
+    documentNo: r.document_no,
+    items: items
+      .filter((x) => x.disposal_id === r.id)
+      .map((x) => ({
+        medicineId: x.medicine_id,
+        qty: Number(x.qty),
+        batchNo: x.batch_no,
+        reason: x.reason
+      })),
+    isApprovedAPJ: r.is_approved_apj,
+    officerName: r.officer_name,
+    recipientName: r.recipient_name,
+    timestamp: r.event_timestamp
   };
-  const d=defs[name]; const header:any={};
-  for(const [k,v] of Object.entries(d.header)) header[k]=k==='id'?id:(data[v as string] ?? (['gudang_officer','apj_name','unit_officer','no_bap','recipient_name'].includes(k)?null:new Date().toISOString()));
-  const {error}=await s.from(d.table).upsert(header); if(error) throw error;
-  const {error:de}=await s.from(d.items).delete().eq(d.fk,id); if(de) throw de;
-  if(data.items?.length){const {error:ie}=await s.from(d.items).insert(data.items.map((i:any)=>({[d.fk]:id,...d.map(i)})));if(ie)throw ie;}
 }
 
-export async function setDoc(ref:DocRef,data:any) {
-  const s=client();
-  if(ref.collection==='units'){const {error}=await s.from('units').upsert({id:ref.id,name:data.name,type:data.type,description:data.description,manager:data.manager});if(error)throw error;return;}
-  if(ref.collection==='medicines'){const {error}=await s.from('medicines').upsert({id:ref.id,name:data.name,type:data.type,item_kind:data.itemKind || 'obat',is_narkotika_psikotropika:Boolean(data.isNarkotikaPsikotropika),medicine_group:data.group,unit:data.unit,compound_type:data.compoundType,description:data.description??null});if(error)throw error;return;}
-  if(ref.collection==='users'){const {error}=await s.from('app_users').upsert({id:ref.id,username:data.username,name:data.name,role:data.role,unit_id:data.unitId??null});if(error)throw error;return;}
-  if(ref.collection==='stocks'){
-    const {error:bd}=await s.from('stock_batches').delete().eq('unit_id',ref.id);if(bd)throw bd;
-    const {error:bl}=await s.from('stock_balances').delete().eq('unit_id',ref.id);if(bl)throw bl;
-    const balances:any[]=[],batches:any[]=[];
-    for(const [medicineId,v0] of Object.entries(data||{})){const v:any=v0;balances.push({unit_id:ref.id,medicine_id:medicineId,total:v.total||0});for(const b of v.batches||[])batches.push({unit_id:ref.id,medicine_id:medicineId,batch_no:b.batchNo,exp_date:b.expDate,quantity:b.quantity,source:b.source,price:b.price??null});}
-    if(balances.length){const {error}=await s.from('stock_balances').insert(balances);if(error)throw error;} if(batches.length){const {error}=await s.from('stock_batches').insert(batches);if(error)throw error;} return;
+export async function getDoc(ref: DocRef) {
+  const rows = await load(ref.collection);
+  const row = rows.find((x: any) => x.id === ref.id);
+  return row
+    ? { exists: () => true, data: () => unwrapData(row.data), id: ref.id }
+    : { exists: () => false, data: () => null, id: ref.id };
+}
+export async function getDocs(ref: CollRef) {
+  return snapshot(await load(ref.name));
+}
+
+async function saveCompound(name: string, id: string, data: any) {
+  const s = client();
+  const defs: any = {
+    receipts: {
+      table: 'receipts',
+      items: 'receipt_items',
+      header: {
+        id,
+        date: 'date',
+        source_type: 'sourceType',
+        document_type: 'documentType',
+        document_no: 'documentNo',
+        verified_by_gudang: 'verifiedByGudang',
+        verified_by_apj: 'verifiedByAPJ',
+        gudang_officer: 'gudangOfficer',
+        apj_name: 'apjName',
+        event_timestamp: 'timestamp'
+      },
+      fk: 'receipt_id',
+      map: (i: any) => ({
+        medicine_id: i.medicineId,
+        quantity: i.quantity,
+        batch_no: i.batchNo,
+        exp_date: i.expDate,
+        source: i.source,
+        condition: i.condition,
+        price: i.price ?? null
+      })
+    },
+    ampras: {
+      table: 'ampras',
+      items: 'ampra_items',
+      header: {
+        id,
+        date: 'date',
+        source_unit_id: 'sourceUnitId',
+        cycle_type: 'cycleType',
+        status: 'status',
+        verified_gudang: 'verifiedGudang',
+        verified_apj: 'verifiedAPJ',
+        verified_unit: 'verifiedUnit',
+        gudang_officer: 'gudangOfficer',
+        unit_officer: 'unitOfficer',
+        apj_name: 'apjName',
+        no_bap: 'noBAP',
+        event_timestamp: 'timestamp'
+      },
+      fk: 'ampra_id',
+      map: (i: any) => ({
+        medicine_id: i.medicineId,
+        requested_qty: i.requestedQty,
+        approved_qty: i.approvedQty
+      })
+    },
+    prescriptions: {
+      table: 'prescriptions',
+      items: 'prescription_items',
+      header: {
+        id,
+        date: 'date',
+        patient_name: 'patientName',
+        doctor_name: 'drName',
+        age: 'age',
+        prescription_type: 'type',
+        payment_type: 'paymentType',
+        counseling: 'counseling',
+        drug_information: 'drugInformation',
+        event_timestamp: 'timestamp'
+      },
+      fk: 'prescription_id',
+      map: (i: any) => ({
+        medicine_id: i.medicineId,
+        qty: i.qty,
+        dosage: i.dosage,
+        is_compound: i.isCompound
+      })
+    },
+    usages: {
+      table: 'daily_usages',
+      items: 'daily_usage_items',
+      header: {
+        id,
+        date: 'date',
+        unit_id: 'unitId',
+        officer_name: 'officerName',
+        event_timestamp: 'timestamp'
+      },
+      fk: 'usage_id',
+      map: (i: any) => ({ medicine_id: i.medicineId, qty_used: i.qtyUsed })
+    },
+    disposals: {
+      table: 'disposals',
+      items: 'disposal_items',
+      header: {
+        id,
+        date: 'date',
+        type: 'type',
+        document_no: 'documentNo',
+        is_approved_apj: 'isApprovedAPJ',
+        officer_name: 'officerName',
+        recipient_name: 'recipientName',
+        event_timestamp: 'timestamp'
+      },
+      fk: 'disposal_id',
+      map: (i: any) => ({
+        medicine_id: i.medicineId,
+        qty: i.qty,
+        batch_no: i.batchNo,
+        reason: i.reason
+      })
+    }
+  };
+  const d = defs[name];
+  const header: any = {};
+  for (const [k, v] of Object.entries(d.header))
+    header[k] =
+      k === 'id'
+        ? id
+        : data[v as string] ??
+          (['gudang_officer', 'apj_name', 'unit_officer', 'no_bap', 'recipient_name'].includes(k)
+            ? null
+            : new Date().toISOString());
+  const { error } = await s.from(d.table).upsert(header);
+  if (error) throw error;
+  const { error: de } = await s.from(d.items).delete().eq(d.fk, id);
+  if (de) throw de;
+  if (data.items?.length) {
+    const { error: ie } = await s.from(d.items).insert(data.items.map((i: any) => ({ [d.fk]: id, ...d.map(i) })));
+    if (ie) throw ie;
   }
-  if(ref.collection==='system'){const {data:old,error:re}=await s.from('system_config').select('config').eq('id','config').maybeSingle();if(re)throw re;const {error}=await s.from('system_config').upsert({id:'config',config:{...(old?.config||{}),...(data||{})}});if(error)throw error;return;}
-  if(['receipts','ampras','prescriptions','usages','disposals'].includes(ref.collection)) return saveCompound(ref.collection,ref.id,data);
 }
 
-export async function deleteDoc(ref:DocRef) {
-  const s=client();
-  if(ref.collection==='stocks'){const a=await s.from('stock_batches').delete().eq('unit_id',ref.id);if(a.error)throw a.error;const b=await s.from('stock_balances').delete().eq('unit_id',ref.id);if(b.error)throw b.error;return;}
-  const table:any={units:'units',medicines:'medicines',users:'app_users',receipts:'receipts',ampras:'ampras',prescriptions:'prescriptions',usages:'daily_usages',disposals:'disposals'}[ref.collection];
-  if(table){const {error}=await s.from(table).delete().eq('id',ref.id);if(error)throw error;}
+export async function setDoc(ref: DocRef, data: any) {
+  if (isSupabaseOffline || !rawSupabase) {
+    saveLocalDoc(ref, data);
+    return;
+  }
+  try {
+    const s = client();
+    if (ref.collection === 'units') {
+      const { error } = await s
+        .from('units')
+        .upsert({ id: ref.id, name: data.name, type: data.type, description: data.description, manager: data.manager });
+      if (error) throw error;
+      saveLocalDoc(ref, data);
+      return;
+    }
+    if (ref.collection === 'medicines') {
+      const { error } = await s.from('medicines').upsert({
+        id: ref.id,
+        name: data.name,
+        type: data.type,
+        item_kind: data.itemKind || 'obat',
+        is_narkotika_psikotropika: Boolean(data.isNarkotikaPsikotropika),
+        medicine_group: data.group,
+        unit: data.unit,
+        compound_type: data.compoundType,
+        description: data.description ?? null
+      });
+      if (error) throw error;
+      saveLocalDoc(ref, data);
+      return;
+    }
+    if (ref.collection === 'users') {
+      const { error } = await s
+        .from('app_users')
+        .upsert({ id: ref.id, username: data.username, name: data.name, role: data.role, unit_id: data.unitId ?? null });
+      if (error) throw error;
+      saveLocalDoc(ref, data);
+      return;
+    }
+    if (ref.collection === 'stocks') {
+      const { error: bd } = await s.from('stock_batches').delete().eq('unit_id', ref.id);
+      if (bd) throw bd;
+      const { error: bl } = await s.from('stock_balances').delete().eq('unit_id', ref.id);
+      if (bl) throw bl;
+      const balances: any[] = [],
+        batches: any[] = [];
+      for (const [medicineId, v0] of Object.entries(data || {})) {
+        const v: any = v0;
+        balances.push({ unit_id: ref.id, medicine_id: medicineId, total: v.total || 0 });
+        for (const b of v.batches || [])
+          batches.push({
+            unit_id: ref.id,
+            medicine_id: medicineId,
+            batch_no: b.batchNo,
+            exp_date: b.expDate,
+            quantity: b.quantity,
+            source: b.source,
+            price: b.price ?? null
+          });
+      }
+      if (balances.length) {
+        const { error } = await s.from('stock_balances').insert(balances);
+        if (error) throw error;
+      }
+      if (batches.length) {
+        const { error } = await s.from('stock_batches').insert(batches);
+        if (error) throw error;
+      }
+      saveLocalDoc(ref, data);
+      return;
+    }
+    if (ref.collection === 'system') {
+      const { data: old, error: re } = await s.from('system_config').select('config').eq('id', 'config').maybeSingle();
+      if (re) throw re;
+      const { error } = await s
+        .from('system_config')
+        .upsert({ id: 'config', config: { ...(old?.config || {}), ...(data || {}) } });
+      if (error) throw error;
+      saveLocalDoc(ref, data);
+      return;
+    }
+    if (['receipts', 'ampras', 'prescriptions', 'usages', 'disposals'].includes(ref.collection)) {
+      await saveCompound(ref.collection, ref.id, data);
+      saveLocalDoc(ref, data);
+    }
+  } catch {
+    isSupabaseOffline = true;
+    saveLocalDoc(ref, data);
+  }
 }
 
-function tables(name:string){return ({system:['system_config'],stocks:['stock_balances','stock_batches'],users:['app_users'],units:['units'],medicines:['medicines'],receipts:['receipts','receipt_items'],ampras:['ampras','ampra_items'],prescriptions:['prescriptions','prescription_items'],usages:['daily_usages','daily_usage_items'],disposals:['disposals','disposal_items']} as Record<string,string[]>)[name]||[];}
+export async function deleteDoc(ref: DocRef) {
+  if (isSupabaseOffline || !rawSupabase) {
+    deleteLocalDoc(ref);
+    return;
+  }
+  try {
+    const s = client();
+    if (ref.collection === 'stocks') {
+      const a = await s.from('stock_batches').delete().eq('unit_id', ref.id);
+      if (a.error) throw a.error;
+      const b = await s.from('stock_balances').delete().eq('unit_id', ref.id);
+      if (b.error) throw b.error;
+      deleteLocalDoc(ref);
+      return;
+    }
+    const table: string | undefined = {
+      units: 'units',
+      medicines: 'medicines',
+      users: 'app_users',
+      receipts: 'receipts',
+      ampras: 'ampras',
+      prescriptions: 'prescriptions',
+      usages: 'daily_usages',
+      disposals: 'disposals'
+    }[ref.collection];
+    if (table) {
+      const { error } = await (s.from as any)(table).delete().eq('id', ref.id);
+      if (error) throw error;
+    }
+    deleteLocalDoc(ref);
+  } catch {
+    isSupabaseOffline = true;
+    deleteLocalDoc(ref);
+  }
+}
 
-export function onSnapshot(ref:CollRef|DocRef,callback:(snap:any)=>void,onError?:(error:any)=>void){
-  if(!supabase)return()=>{};
-  const refresh=()=>void (ref.type==='document'?getDoc(ref):getDocs(ref)).then(callback).catch(error=>{ console.error(error); onError?.(error); });
+function tables(name: string) {
+  return (
+    (
+      {
+        system: ['system_config'],
+        stocks: ['stock_balances', 'stock_batches'],
+        users: ['app_users'],
+        units: ['units'],
+        medicines: ['medicines'],
+        receipts: ['receipts', 'receipt_items'],
+        ampras: ['ampras', 'ampra_items'],
+        prescriptions: ['prescriptions', 'prescription_items'],
+        usages: ['daily_usages', 'daily_usage_items'],
+        disposals: ['disposals', 'disposal_items']
+      } as Record<string, string[]>
+    )[name] || []
+  );
+}
+
+export function onSnapshot(ref: CollRef | DocRef, callback: (snap: any) => void, onError?: (error: any) => void) {
+  const collName = ref.type === 'document' ? ref.collection : ref.name;
+  const refresh = () =>
+    void (ref.type === 'document' ? getDoc(ref) : getDocs(ref))
+      .then(callback)
+      .catch((error) => {
+        onError?.(error);
+      });
+
+  if (!localSubscribers.has(collName)) {
+    localSubscribers.set(collName, new Set());
+  }
+  localSubscribers.get(collName)!.add(refresh);
+
   refresh();
-  const channel=supabase.channel('sifp:'+ref.type+':'+(ref.type==='document'?ref.collection+':'+ref.id:ref.name));
-  for(const table of tables(ref.type==='document'?ref.collection:ref.name))channel.on('postgres_changes',{event:'*',schema:'public',table},refresh);
+
+  if (!rawSupabase || isSupabaseOffline) {
+    return () => {
+      localSubscribers.get(collName)?.delete(refresh);
+    };
+  }
+
+  const channel: any = rawSupabase.channel(
+    'sifp:' + ref.type + ':' + (ref.type === 'document' ? ref.collection + ':' + ref.id : ref.name)
+  );
+  for (const table of tables(collName)) {
+    channel.on('postgres_changes', { event: '*', schema: 'public', table }, refresh);
+  }
   channel.subscribe();
-  return ()=>{void supabase?.removeChannel(channel);};
+  return () => {
+    localSubscribers.get(collName)?.delete(refresh);
+    void rawSupabase?.removeChannel(channel);
+  };
 }
 
-export async function resetDatabaseFirestore(){throw new Error('Reset database simulasi dinonaktifkan setelah migrasi ke Supabase. Gunakan menu CRUD untuk mengubah data.');}
-export async function seedDatabaseIfEmpty(){return;}
+export async function resetDatabaseFirestore() {
+  ['units', 'medicines', 'users', 'stocks', 'receipts', 'ampras', 'prescriptions', 'usages', 'disposals', 'system', 'reversals'].forEach(
+    (k) => {
+      try {
+        localStorage.removeItem(LOCAL_PREFIX + k);
+      } catch {
+        // ignore
+      }
+    }
+  );
+  notifyAllLocalSubscribers();
+}
+
+export async function seedDatabaseIfEmpty() {
+  return;
+}

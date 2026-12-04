@@ -7,7 +7,7 @@ type Line={batchNo:string;expDate:string;source:string;price:string;quantity:str
 const empty=():Line=>({batchNo:'',expDate:'',source:'DAK',price:'',quantity:'',evidenceNote:''});
 export default function OpeningReconciliationView({onNotify}:{onNotify?:(t:'success'|'error'|'warning'|'info',m:string)=>void}){
  const [rows,setRows]=useState<Row[]>([]),[loading,setLoading]=useState(true),[selected,setSelected]=useState<Row|null>(null),[lines,setLines]=useState<Line[]>([empty()]),[busy,setBusy]=useState(false),[filter,setFilter]=useState<'pending'|'verified'|'all'>('pending');
- const load=async()=>{setLoading(true);const {data,error}=await supabase.rpc('list_legacy_opening_reconciliations');setLoading(false);if(error){onNotify?.('error',error.message);return;}setRows((data||[]) as Row[]);};
+ const load=async()=>{setLoading(true);const {data,error}=await supabase.rpc('list_legacy_opening_reconciliations');setLoading(false);if(error){onNotify?.('error',error.message);return;}setRows((Array.isArray(data)?data:[]) as Row[]);};
  useEffect(()=>{void load()},[]);
  const visible=useMemo(()=>rows.filter(r=>filter==='all'||(filter==='verified'?r.provenance_status==='verified':r.provenance_status!=='verified')),[rows,filter]);
  const open=(r:Row)=>{setSelected(r);setLines(r.lines?.length?r.lines.map((x:any)=>({batchNo:x.batchNo,expDate:x.expDate,source:x.source,price:x.price==null?'':String(x.price),quantity:String(x.quantity),evidenceNote:x.evidenceNote})):[empty()]);};

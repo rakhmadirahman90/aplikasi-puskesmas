@@ -353,7 +353,8 @@ export default function App() {
     if (!supabase) return;
     const { data, error } = await supabase.rpc('list_transaction_reversals');
     if (error) return;
-    setReversedTransactionKeys(new Set((data || []).map((r: any) => `${r.transaction_kind}:${r.transaction_id}`)));
+    const rows = Array.isArray(data) ? data : [];
+    setReversedTransactionKeys(new Set(rows.map((r: any) => `${r.transaction_kind}:${r.transaction_id}`)));
   };
 
   useEffect(() => {

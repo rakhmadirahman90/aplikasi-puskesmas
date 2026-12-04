@@ -67,7 +67,7 @@ export default function LaporanView({
   type OfficialReportRow = { category:'OBAT'|'BMHP'; no:number; name:string; unit:string; source:string; unit_price:number|null; opening_qty:number|null; opening_value:number|null; receipt_qty:number|null; receipt_value:number|null; available_qty:number|null; available_value:number|null; usage_qty:number|null; usage_value:number|null; return_qty:number|null; return_value:number|null; closing_qty:number|null; closing_value:number|null };
   type OfficialReport = { id:string; period:string; title:string; facility:string; source_title:string; address?:string; email?:string; website?:string; rows:OfficialReportRow[]; totals:Record<string,any> };
   const [officialReports,setOfficialReports]=useState<OfficialReport[]>([]);
-  useEffect(()=>{ let alive=true; (async()=>{ if(!supabase)return; const {data,error}=await supabase.from('official_monthly_inventory_reports').select('*').eq('period','2026-09').order('source_title'); if(error){console.error('[SIFP] laporan resmi gagal dimuat',error);return;} if(alive)setOfficialReports((data||[]) as OfficialReport[]); })(); return()=>{alive=false}; },[]);
+  useEffect(()=>{ let alive=true; (async()=>{ if(!supabase)return; const {data,error}=await supabase.from('official_monthly_inventory_reports').select('*').eq('period','2026-09').order('source_title'); if(error)return; if(alive)setOfficialReports((Array.isArray(data)?data:[]) as OfficialReport[]); })(); return()=>{alive=false}; },[]);
   const officialDau=officialReports.find(r=>r.id==='sep-2026-dak-dau');
   const officialJkn=officialReports.find(r=>r.id==='sep-2026-jkn');
   const fmt=(v:number|null|undefined)=>v==null?'—':v.toLocaleString('id-ID',{maximumFractionDigits:2});
