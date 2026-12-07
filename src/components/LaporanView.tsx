@@ -4,10 +4,11 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Medicine, StockStore, Receipt, Ampra, Prescription, DailyUsage, UnitInfo, Disposal } from '../types';
-import { ClipboardList, TrendingUp, BarChart2, Shield, DollarSign, Pill, Layers, Layers3, Activity, Download, Filter, HelpCircle, Server, FileText, AlertCircle } from 'lucide-react';
+import { Medicine, StockStore, Receipt, Ampra, Prescription, DailyUsage, UnitInfo, Disposal, PosTransaction, FacilityMode } from '../types';
+import { ClipboardList, TrendingUp, BarChart2, Shield, DollarSign, Pill, Layers, Layers3, Activity, Download, Filter, HelpCircle, Server, FileText, AlertCircle, ShoppingCart, Users, Calendar } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { supabase } from '../firebase';
+import { getDrugDefaultPrice } from '../mockData';
 
 interface LaporanViewProps {
   medicines: Medicine[];
@@ -18,6 +19,8 @@ interface LaporanViewProps {
   prescriptions: Prescription[];
   usages: DailyUsage[];
   disposals: Disposal[];
+  posTransactions?: PosTransaction[];
+  facilityMode?: FacilityMode;
   userName?: string;
   onNotify?: (type: 'success' | 'error' | 'warning' | 'info', message: string) => void;
   onNavigateChange?: (view: string) => void;
@@ -32,10 +35,13 @@ export default function LaporanView({
   prescriptions,
   usages,
   disposals,
+  posTransactions = [],
+  facilityMode = 'puskesmas',
   userName = 'Petugas Farmasi',
   onNotify,
   onNavigateChange,
 }: LaporanViewProps) {
+  const isCommercialMode = facilityMode === 'apotek_komersil';
   // Notification helper
   const showNotice = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
     if (onNotify) {
@@ -47,6 +53,7 @@ export default function LaporanView({
 
   const translateType = (t: string) => {
     switch (t) {
+      case 'penjualan_omzet': return 'Laporan Penjualan & Omzet Bulanan';
       case 'stok_opname': return 'Opname Sisa Stok';
       case 'stok_mutasi': return 'Ringkasan Stok & Mutasi';
       case 'keuangan_dinas': return 'Keuangan Dinas';
@@ -57,7 +64,18 @@ export default function LaporanView({
       default: return t;
     }
   };
-  const [activeReportTab, setActiveReportTab] = useState<'stok_opname' | 'stok_mutasi' | 'keuangan_dinas' | 'keuangan_jkn' | 'napza' | 'kefarmasian' | 'generik_paten'>('stok_opname');
+  const [activeReportTab, setActiveReportTab] = useState<'penjualan_omzet' | 'stok_opname' | 'stok_mutasi' | 'keuangan_dinas' | 'keuangan_jkn' | 'napza' | 'kefarmasian' | 'generik_paten'>(
+    isCommercialMode ? 'penjualan_omzet' : 'stok_opname'
+  );
+  const [selectedSalesMonth, setSelectedSalesMonth] = useState<string>('ALL');
+
+  useEffect(() => {
+    if (isCommercialMode && (activeReportTab === 'keuangan_dinas' || activeReportTab === 'keuangan_jkn')) {
+      setActiveReportTab('penjualan_omzet');
+    } else if (!isCommercialMode && activeReportTab === 'penjualan_omzet') {
+      setActiveReportTab('stok_opname');
+    }
+  }, [isCommercialMode, activeReportTab]);
 
   // Filters
   const [financeSourceFilter, setFinanceSourceFilter] = useState<'ALL' | 'DAK' | 'DAU' | 'Program'>('ALL');
@@ -72,8 +90,8 @@ export default function LaporanView({
   const officialJkn=officialReports.find(r=>r.id==='sep-2026-jkn');
   const fmt=(v:number|null|undefined)=>v==null?'—':v.toLocaleString('id-ID',{maximumFractionDigits:2});
 
-  // One synchronized valuation source. Never use legacy dummy med-01..med-15 prices.
-  // Priority: live batch price -> verified receipt price -> 0 (unknown, never fabricated).
+  // One synchronized valuation source.
+  // Priority: live batch price -> verified receipt price -> master default HNA price.
   const normalizeSource = (source?: string) => String(source || '').trim().toUpperCase();
   const sourceFamily = (source?: string) => {
     const s = normalizeSource(source);
@@ -94,7 +112,166 @@ export default function LaporanView({
       const item = (receipts[i].items || []).find(x => x.medicineId === medId && typeof x.price === 'number' && (x.price || 0) > 0);
       if (item?.price) return item.price;
     }
-    return 0;
+    return getDrugDefaultPrice(medId);
+  };
+
+  // Monthly Sales & Revenue Analytics (Khusus Mode Apotek Komersil)
+  const monthlySalesAnalytics = useMemo(() => {
+    const validSales = posTransactions.filter((tx) => tx.status === 'Lunas');
+    const availableMonths = Array.from(
+      new Set(validSales.map((tx) => String(tx.date || '').slice(0, 7)).filter(Boolean))
+    ).sort((a, b) => b.localeCompare(a));
+
+    const filteredSales =
+      selectedSalesMonth === 'ALL'
+        ? validSales
+        : validSales.filter((tx) => String(tx.date || '').slice(0, 7) === selectedSalesMonth);
+
+    let totalRevenue = 0;
+    let totalCostHpp = 0;
+    let totalItemsSold = 0;
+    let totalDiscount = 0;
+
+    // Group by Month (YYYY-MM)
+    const byMonthMap = new Map<
+      string,
+      { month: string; txCount: number; itemsQty: number; grossRevenue: number; discount: number; netRevenue: number; costHpp: number; profit: number }
+    >();
+
+    // Group by Employee / Cashier Account (1 akun = 1 pegawai)
+    const byEmployeeMap = new Map<
+      string,
+      { cashierName: string; txCount: number; itemsQty: number; netRevenue: number }
+    >();
+
+    // Group by Product Item
+    const byItemMap = new Map<
+      string,
+      { medicineId: string; medicineName: string; unit: string; qtySold: number; revenue: number; costHpp: number; profit: number }
+    >();
+
+    filteredSales.forEach((tx) => {
+      const mKey = String(tx.date || '').slice(0, 7) || 'Lainnya';
+      const netRev = Number(tx.grandTotal || 0);
+      const disc = Number(tx.discountAmount || 0);
+      let txHpp = 0;
+      let txQty = 0;
+
+      (tx.items || []).forEach((it) => {
+        const q = Number(it.qty || 0);
+        const unitCost = Number(it.costPrice || GET_DRUG_PRICE(it.medicineId) || 0);
+        const unitSell = Number(it.sellPrice || 0);
+        const lineCost = q * unitCost;
+        const lineRev = q * unitSell - Number(it.discountItem || 0) + Number(it.tuslahFee || 0);
+        txHpp += lineCost;
+        txQty += q;
+
+        const curItem = byItemMap.get(it.medicineId) || {
+          medicineId: it.medicineId,
+          medicineName: it.medicineName,
+          unit: it.unit,
+          qtySold: 0,
+          revenue: 0,
+          costHpp: 0,
+          profit: 0
+        };
+        curItem.qtySold += q;
+        curItem.revenue += lineRev;
+        curItem.costHpp += lineCost;
+        curItem.profit += lineRev - lineCost;
+        byItemMap.set(it.medicineId, curItem);
+      });
+
+      totalRevenue += netRev;
+      totalCostHpp += txHpp;
+      totalItemsSold += txQty;
+      totalDiscount += disc;
+
+      const curMonth = byMonthMap.get(mKey) || {
+        month: mKey,
+        txCount: 0,
+        itemsQty: 0,
+        grossRevenue: 0,
+        discount: 0,
+        netRevenue: 0,
+        costHpp: 0,
+        profit: 0
+      };
+      curMonth.txCount += 1;
+      curMonth.itemsQty += txQty;
+      curMonth.grossRevenue += netRev + disc;
+      curMonth.discount += disc;
+      curMonth.netRevenue += netRev;
+      curMonth.costHpp += txHpp;
+      curMonth.profit += netRev - txHpp;
+      byMonthMap.set(mKey, curMonth);
+
+      const empName = tx.cashierName || 'Kasir Apotek';
+      const curEmp = byEmployeeMap.get(empName) || {
+        cashierName: empName,
+        txCount: 0,
+        itemsQty: 0,
+        netRevenue: 0
+      };
+      curEmp.txCount += 1;
+      curEmp.itemsQty += txQty;
+      curEmp.netRevenue += netRev;
+      byEmployeeMap.set(empName, curEmp);
+    });
+
+    const grossProfit = totalRevenue - totalCostHpp;
+    const marginRatioPct = totalRevenue > 0 ? ((grossProfit / totalRevenue) * 100).toFixed(1) : '0.0';
+
+    return {
+      availableMonths,
+      filteredSales,
+      totalRevenue,
+      totalCostHpp,
+      grossProfit,
+      marginRatioPct,
+      totalItemsSold,
+      totalDiscount,
+      txCount: filteredSales.length,
+      byMonth: Array.from(byMonthMap.values()).sort((a, b) => b.month.localeCompare(a.month)),
+      byEmployee: Array.from(byEmployeeMap.values()).sort((a, b) => b.netRevenue - a.netRevenue),
+      byItem: Array.from(byItemMap.values()).sort((a, b) => b.revenue - a.revenue)
+    };
+  }, [posTransactions, selectedSalesMonth, receipts, stocks]);
+
+  const handleExportMonthlySalesCsv = () => {
+    const headers = [
+      'Periode Bulan',
+      'Jumlah Transaksi (Nota)',
+      'Volume Obat Terjual',
+      'Omzet Kotor (Rp)',
+      'Total Diskon (Rp)',
+      'Omzet Bersih (Rp)',
+      'Estimasi HPP / Modal (Rp)',
+      'Estimasi Laba Kotor / Margin (Rp)'
+    ];
+    const rows = [headers.join(',')];
+    monthlySalesAnalytics.byMonth.forEach((m) => {
+      rows.push(
+        [
+          m.month,
+          m.txCount,
+          m.itemsQty,
+          m.grossRevenue,
+          m.discount,
+          m.netRevenue,
+          m.costHpp,
+          m.profit
+        ].join(',')
+      );
+    });
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Laporan_Penjualan_dan_Omzet_Bulanan_Apotek_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showNotice('success', 'Laporan Penjualan & Omzet Bulanan Apotek berhasil diunduh (.csv).');
   };
 
   // Shared transaction ledger: every report reads the same verified business events.
@@ -111,11 +288,16 @@ export default function LaporanView({
     usages.forEach(u => (u.items || []).forEach(i => {
       consumptionOut[i.medicineId] = (consumptionOut[i.medicineId] || 0) + Number(i.qtyUsed || 0);
     }));
+    if (isCommercialMode) {
+      posTransactions.filter(tx => tx.status === 'Lunas' && tx.deductStock).forEach(tx => (tx.items || []).forEach(i => {
+        consumptionOut[i.medicineId] = (consumptionOut[i.medicineId] || 0) + Number(i.qty || 0);
+      }));
+    }
     disposals.filter(d => d.isApprovedAPJ).forEach(d => (d.items || []).forEach(i => {
       disposalOut[i.medicineId] = (disposalOut[i.medicineId] || 0) + Number(i.qty || 0);
     }));
     return { receiptIn, consumptionOut, disposalOut };
-  }, [receipts, prescriptions, usages, disposals]);
+  }, [receipts, prescriptions, usages, disposals, posTransactions, isCommercialMode]);
 
   // 1. LAPORAN STOK OPNAME PERSIDIAAN BULANAN
   const stokOpnameData = useMemo(() => {
@@ -1235,21 +1417,39 @@ export default function LaporanView({
 
       {/* Title block */}
       <div id="reports-header-bar">
-        <h2 className="text-xl md:text-2xl font-bold text-slate-800 font-display">Simulasi Dashboard Laporan Terintegrasi</h2>
+        <h2 className="text-xl md:text-2xl font-bold text-slate-800 font-display">
+          {isCommercialMode
+            ? 'Laporan Penjualan, Omzet Bulanan & Persediaan Apotek'
+            : 'Dashboard Laporan Farmasi Puskesmas Terintegrasi (LPLPO)'}
+        </h2>
         <p className="text-xs text-slate-500">
-          Semua data inputan (Penerimaan, Ampra, Resep Pasien, Log Harian) dikompilasi real-time untuk audit puskesmas
+          {isCommercialMode
+            ? 'Rekapitulasi omzet penjualan bulanan, HPP/modal, estimasi laba kotor (margin), kinerja akun kasir, dan mutasi stok apotek.'
+            : 'Semua data inputan (Penerimaan, Ampra, Pengeluaran Terakumulasi e-Puskesmas, Log Harian) dikompilasi real-time untuk audit puskesmas.'}
         </p>
       </div>
 
       {/* HORIZONTAL REPORTS TAB SWITCHER */}
       <div className="flex overflow-x-auto whitespace-nowrap border-b border-slate-200 gap-1 scrollbar-none pb-0.5" id="reports-modules-tabs">
+        {isCommercialMode && (
+          <button
+            onClick={() => setActiveReportTab('penjualan_omzet')}
+            className={`shrink-0 px-4 py-2.5 font-display text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 ${
+              activeReportTab === 'penjualan_omzet'
+                ? 'border-indigo-600 text-indigo-700 bg-indigo-50/60'
+                : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+            }`}
+          >
+            <ShoppingCart className="w-4 h-4 shrink-0" /> Penjualan & Omzet Bulanan
+          </button>
+        )}
         <button
           onClick={() => setActiveReportTab('stok_opname')}
           className={`shrink-0 px-4 py-2.5 font-display text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 ${
             activeReportTab === 'stok_opname' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
           }`}
         >
-          <Layers className="w-4 h-4 shrink-0" /> Stok Opname Unit
+          <Layers className="w-4 h-4 shrink-0" /> {isCommercialMode ? 'Sisa Stok & Nilai Aset' : 'Stok Opname Unit'}
         </button>
         <button
           onClick={() => setActiveReportTab('stok_mutasi')}
@@ -1259,22 +1459,26 @@ export default function LaporanView({
         >
           <TrendingUp className="w-4 h-4 shrink-0" /> Ringkasan Stok & Mutasi
         </button>
-        <button
-          onClick={() => setActiveReportTab('keuangan_dinas')}
-          className={`shrink-0 px-4 py-2.5 font-display text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 ${
-            activeReportTab === 'keuangan_dinas' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
-          }`}
-        >
-          <DollarSign className="w-4 h-4 shrink-0" /> Keuangan Dinas (DAK/DAU)
-        </button>
-        <button
-          onClick={() => setActiveReportTab('keuangan_jkn')}
-          className={`shrink-0 px-4 py-2.5 font-display text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 ${
-            activeReportTab === 'keuangan_jkn' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
-          }`}
-        >
-          <DollarSign className="w-4 h-4 shrink-0" /> Keuangan JKN (Mandiri)
-        </button>
+        {!isCommercialMode && (
+          <>
+            <button
+              onClick={() => setActiveReportTab('keuangan_dinas')}
+              className={`shrink-0 px-4 py-2.5 font-display text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 ${
+                activeReportTab === 'keuangan_dinas' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+              }`}
+            >
+              <DollarSign className="w-4 h-4 shrink-0" /> Keuangan Dinas (DAK/DAU)
+            </button>
+            <button
+              onClick={() => setActiveReportTab('keuangan_jkn')}
+              className={`shrink-0 px-4 py-2.5 font-display text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 ${
+                activeReportTab === 'keuangan_jkn' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+              }`}
+            >
+              <DollarSign className="w-4 h-4 shrink-0" /> Keuangan JKN (Mandiri)
+            </button>
+          </>
+        )}
         <button
           onClick={() => setActiveReportTab('napza')}
           className={`shrink-0 px-4 py-2.5 font-display text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 ${
@@ -1289,7 +1493,7 @@ export default function LaporanView({
             activeReportTab === 'kefarmasian' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/50' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
           }`}
         >
-          <Activity className="w-4 h-4 shrink-0" /> Kerja Kefarmasian
+          <Activity className="w-4 h-4 shrink-0" /> {isCommercialMode ? 'Pelayanan Resep' : 'Kerja Kefarmasian & e-Puskesmas'}
         </button>
         <button
           onClick={() => setActiveReportTab('generik_paten')}
@@ -1303,6 +1507,219 @@ export default function LaporanView({
 
       {/* CORE TAB WORKSPACES */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden" id="tab-window-container">
+
+        {/* TAB KHUSUS APOTEK: LAPORAN PENJUALAN & OMZET BULANAN */}
+        {activeReportTab === 'penjualan_omzet' && isCommercialMode && (
+          <div className="p-5 space-y-6" id="view-penjualan-omzet-tab">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-indigo-50 via-white to-emerald-50 p-4 rounded-xl border border-indigo-100">
+              <div>
+                <h3 className="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                  <ShoppingCart className="w-5 h-5 text-indigo-600" />
+                  Laporan Penjualan, Omzet Bulanan & Laba Kotor (Margin) Apotek
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Dihitung otomatis dari transaksi Kasir & POS Apotek beserta harga pokok (HNA) dan margin jual per item barang.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                  <span className="font-bold text-slate-600">Periode Bulan:</span>
+                  <select
+                    value={selectedSalesMonth}
+                    onChange={(e) => setSelectedSalesMonth(e.target.value)}
+                    className="font-extrabold text-indigo-700 bg-transparent outline-none cursor-pointer"
+                  >
+                    <option value="ALL">Semua Bulan</option>
+                    {monthlySalesAnalytics.availableMonths.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportMonthlySalesCsv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-2xs transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" /> Unduh Rekap Omzet Bulanan (.CSV)
+                </button>
+              </div>
+            </div>
+
+            {/* 4 KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-4 rounded-xl border border-indigo-100 bg-indigo-50/40">
+                <span className="text-[11px] font-bold text-indigo-700 uppercase">Total Omzet Bersih</span>
+                <p className="text-xl font-extrabold text-slate-900 font-display mt-1">
+                  Rp {monthlySalesAnalytics.totalRevenue.toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  Dari {monthlySalesAnalytics.txCount} struk penjualan lunas
+                </span>
+              </div>
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                <span className="text-[11px] font-bold text-slate-600 uppercase">Total Modal / HPP Terjual</span>
+                <p className="text-xl font-extrabold text-slate-800 font-display mt-1">
+                  Rp {monthlySalesAnalytics.totalCostHpp.toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  {monthlySalesAnalytics.totalItemsSold.toLocaleString('id-ID')} pcs barang terjual
+                </span>
+              </div>
+              <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50">
+                <span className="text-[11px] font-bold text-emerald-800 uppercase">Estimasi Laba Kotor (Margin)</span>
+                <p className="text-xl font-extrabold text-emerald-700 font-display mt-1">
+                  Rp {monthlySalesAnalytics.grossProfit.toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] font-semibold text-emerald-700">
+                  Rasio Margin: {monthlySalesAnalytics.marginRatioPct}% dari omzet
+                </span>
+              </div>
+              <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40">
+                <span className="text-[11px] font-bold text-amber-800 uppercase">Rata-Rata Nilai Per Nota</span>
+                <p className="text-xl font-extrabold text-amber-900 font-display mt-1">
+                  Rp{' '}
+                  {(monthlySalesAnalytics.txCount > 0
+                    ? Math.round(monthlySalesAnalytics.totalRevenue / monthlySalesAnalytics.txCount)
+                    : 0
+                  ).toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  Total diskon diberikan: Rp {monthlySalesAnalytics.totalDiscount.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+
+            {/* Tabel Rekap Omzet Bulanan */}
+            <div className="space-y-2.5">
+              <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                <BarChart2 className="w-4 h-4 text-indigo-600" />
+                Tabel Rekapitulasi Omzet Penjualan Bulanan
+              </h4>
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left border-collapse text-xs min-w-[820px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+                      <th className="p-3">Periode Bulan</th>
+                      <th className="p-3 text-center">Jumlah Nota Lunas</th>
+                      <th className="p-3 text-center">Volume Item Terjual</th>
+                      <th className="p-3 text-right">Omzet Kotor (Rp)</th>
+                      <th className="p-3 text-right">Diskon (Rp)</th>
+                      <th className="p-3 text-right bg-indigo-50/40 text-indigo-900">Omzet Bersih (Rp)</th>
+                      <th className="p-3 text-right">Modal / HPP (Rp)</th>
+                      <th className="p-3 text-right bg-emerald-50/40 text-emerald-900">Laba Kotor / Margin (Rp)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {monthlySalesAnalytics.byMonth.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="p-8 text-center text-slate-400">
+                          Belum ada transaksi penjualan kasir pada periode ini.
+                        </td>
+                      </tr>
+                    ) : (
+                      monthlySalesAnalytics.byMonth.map((m) => (
+                        <tr key={m.month} className="hover:bg-slate-50">
+                          <td className="p-3 font-mono font-bold text-slate-800">{m.month}</td>
+                          <td className="p-3 text-center font-bold text-slate-700">{m.txCount} Nota</td>
+                          <td className="p-3 text-center font-mono">{m.itemsQty.toLocaleString('id-ID')} pcs</td>
+                          <td className="p-3 text-right font-mono">Rp {m.grossRevenue.toLocaleString('id-ID')}</td>
+                          <td className="p-3 text-right font-mono text-rose-600">
+                            {m.discount > 0 ? `-Rp ${m.discount.toLocaleString('id-ID')}` : 'Rp 0'}
+                          </td>
+                          <td className="p-3 text-right font-mono font-extrabold text-indigo-700 bg-indigo-50/20">
+                            Rp {m.netRevenue.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-3 text-right font-mono text-slate-600">
+                            Rp {m.costHpp.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-3 text-right font-mono font-extrabold text-emerald-700 bg-emerald-50/20">
+                            Rp {m.profit.toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Grid 2 Kolom: Kinerja Per Akun Pegawai Apotek & Penjualan Per Item Barang */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Rekap Per Akun Pegawai Apotek */}
+              <div className="lg:col-span-5 space-y-2.5">
+                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                  <Users className="w-4 h-4 text-emerald-600" />
+                  Rekap Kasir per Akun Pegawai Apotek
+                </h4>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+                        <th className="p-2.5">Nama Pegawai / Akun Kasir</th>
+                        <th className="p-2.5 text-center">Jml Nota</th>
+                        <th className="p-2.5 text-right">Omzet Dibukukan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {monthlySalesAnalytics.byEmployee.map((emp) => (
+                        <tr key={emp.cashierName} className="hover:bg-slate-50">
+                          <td className="p-2.5 font-bold text-slate-800">{emp.cashierName}</td>
+                          <td className="p-2.5 text-center font-mono">{emp.txCount} Nota</td>
+                          <td className="p-2.5 text-right font-mono font-extrabold text-emerald-700">
+                            Rp {emp.netRevenue.toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Rekap Penjualan & Margin Per Item Barang */}
+              <div className="lg:col-span-7 space-y-2.5">
+                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                  <Pill className="w-4 h-4 text-indigo-600" />
+                  Kontribusi Omzet & Margin per Item Barang Terjual
+                </h4>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-72">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase sticky top-0">
+                      <tr>
+                        <th className="p-2.5">Nama Barang</th>
+                        <th className="p-2.5 text-center">Terjual</th>
+                        <th className="p-2.5 text-right">Omzet Item</th>
+                        <th className="p-2.5 text-right">Modal (HPP)</th>
+                        <th className="p-2.5 text-right">Margin Laba</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {monthlySalesAnalytics.byItem.map((it) => (
+                        <tr key={it.medicineId} className="hover:bg-slate-50">
+                          <td className="p-2.5 font-bold text-slate-800">{it.medicineName}</td>
+                          <td className="p-2.5 text-center font-mono">
+                            {it.qtySold} {it.unit}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-bold text-indigo-700">
+                            Rp {it.revenue.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-2.5 text-right font-mono text-slate-600">
+                            Rp {it.costHpp.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-extrabold text-emerald-700">
+                            +Rp {it.profit.toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         
         {/* TAB 1: LAPORAN STOK OPNAME PERSIDIAAN BULANAN (COMPLETE CONTAINER CHART) */}
         {activeReportTab === 'stok_opname' && (

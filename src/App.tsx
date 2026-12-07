@@ -5,7 +5,7 @@
 
 // deployment-sync: 2026-10-04T02:15:00+08:00 aplikasi-puskesmas-production
 import React, { useState, useEffect } from 'react';
-import { Medicine, StockStore, Receipt, Ampra, Prescription, DailyUsage, Disposal, UnitInfo, UserAccount, AppRole, ThemeInfo, THEMES_LIST, SystemConfig, PosTransaction } from './types';
+import { Medicine, StockStore, Receipt, Ampra, Prescription, DailyUsage, Disposal, UnitInfo, UserAccount, AppRole, ThemeInfo, THEMES_LIST, SystemConfig, PosTransaction, LiveOpnameRecord } from './types';
 import { db, seedDatabaseIfEmpty, onSnapshot, collection, doc, setDoc, deleteDoc, supabase } from './firebase';
 
 // Subcomponents
@@ -14,6 +14,7 @@ import PenerimaanGudangView from './components/PenerimaanGudangView';
 import AmpraGudangView from './components/AmpraGudangView';
 import ApotekPasienView from './components/ApotekPasienView';
 import KasirApotekView from './components/KasirApotekView';
+import LiveStockOpnameView from './components/LiveStockOpnameView';
 import UsageUnitView from './components/UsageUnitView';
 import LaporanView from './components/LaporanView';
 import LoginView from './components/LoginView';
@@ -30,6 +31,7 @@ import {
   Activity,
   ArrowRightLeft,
   Calendar,
+  ClipboardCheck,
   ClipboardList,
   Database,
   FileText,
@@ -225,12 +227,46 @@ export default function App() {
   const [systemDate, setSystemDate] = useState<string>(new Date().toISOString().slice(0,10));
   
   // Dynamic UI Config
-  const [systemConfig, setSystemConfig] = useState<SystemConfig>({
-    headerTitle: "Sistem Informasi Farmasi Puskesmas",
-    headerSubtitle: "Dinas Kesehatan Kota Parepare • Persediaan & Pelayanan Terintegrasi",
-    footerText: "Sistem Informasi Farmasi Puskesmas • Dinas Kesehatan Kota Parepare",
-    sidebarVisible: true
+  const [systemConfig, setSystemConfig] = useState<SystemConfig>(() => {
+    let savedMode: 'puskesmas' | 'apotek_komersil' = 'puskesmas';
+    try {
+      const m = localStorage.getItem('sifp_facility_mode_v1') || localStorage.getItem('sifp_facility_mode');
+      if (m === 'apotek_komersil' || m === 'puskesmas') savedMode = m;
+    } catch {
+      // ignore
+    }
+    return {
+      headerTitle: "Sistem Informasi Farmasi Puskesmas",
+      headerSubtitle: "Dinas Kesehatan Kota Parepare • Persediaan & Pelayanan Terintegrasi",
+      footerText: "Sistem Informasi Farmasi Puskesmas • Dinas Kesehatan Kota Parepare",
+      sidebarVisible: true,
+      facilityMode: savedMode
+    };
   });
+
+  const facilityMode = systemConfig.facilityMode || 'puskesmas';
+  const isCommercialMode = facilityMode === 'apotek_komersil';
+
+  const handleToggleFacilityMode = async (mode: 'puskesmas' | 'apotek_komersil') => {
+    try {
+      localStorage.setItem('sifp_facility_mode', mode);
+      localStorage.setItem('sifp_facility_mode_v1', mode);
+    } catch {
+      // ignore
+    }
+    setSystemConfig(prev => ({ ...prev, facilityMode: mode }));
+    try {
+      await setDoc(doc(db, 'system', 'config'), { facilityMode: mode });
+    } catch {
+      // ignore
+    }
+    addNotification(
+      'info',
+      mode === 'apotek_komersil'
+        ? 'Mode Apotek Komersil aktif: Tersedia Margin Harga per Item, Kasir Penjualan, Stok Opname Tanpa Tutup Toko, Laporan Penjualan & Omzet Bulanan, dan 1 Akun = 1 Pegawai.'
+        : 'Mode Farmasi Puskesmas aktif: Menu penjualan dihilangkan (Puskesmas tidak menjual obat) dan tersedia Akumulasi Pengeluaran dari aplikasi e-Puskesmas.'
+    );
+  };
 
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
@@ -242,21 +278,34 @@ export default function App() {
   const activeUnitId = activeRole === 'unit' || activeRole === 'farmasi' ? authenticatedUnitId : adminViewUnitId;
   const userName = currentUser?.name || 'Guest User';
 
-  // Role-based navigation: users only see modules relevant to their role.
-  const ROLE_TAB_ACCESS: Record<AppRole, string[]> = {
-    admin: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'kasir', 'satellites', 'reports', 'master', 'opening-reconciliation', 'users'],
+  // Role-based navigation:
+  // Mode Puskesmas: Hilangkan penjualan ('kasir') karena Puskesmas tidak menjual obat; pengeluaran terakumulasi dari e-Puskesmas.
+  const PUSKESMAS_ROLE_TAB_ACCESS: Record<AppRole, string[]> = {
+    admin: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'master', 'opening-reconciliation', 'users'],
     dinkes: ['dashboard', 'receipts', 'disposals', 'ampra', 'reports'],
-    apj: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'kasir', 'satellites', 'reports', 'opening-reconciliation'],
+    apj: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'opening-reconciliation'],
     gudang: ['dashboard', 'receipts', 'disposals', 'ampra', 'satellites', 'reports'],
-    farmasi: ['dashboard', 'ampra', 'apotek', 'kasir', 'satellites', 'reports'],
-    unit: ['dashboard', 'ampra', 'kasir', 'satellites', 'reports']
+    farmasi: ['dashboard', 'ampra', 'apotek', 'satellites', 'reports'],
+    unit: ['dashboard', 'ampra', 'satellites', 'reports']
   };
+
+  // Mode Apotek Komersil: Margin harga per item, Kasir Penjualan, Stok Opname Tanpa Tutup Toko ('live-opname'), Laporan Penjualan & Omzet Bulanan, dan 1 Akun = 1 Pegawai.
+  const COMMERCIAL_ROLE_TAB_ACCESS: Record<AppRole, string[]> = {
+    admin: ['dashboard', 'receipts', 'kasir', 'apotek', 'live-opname', 'disposals', 'reports', 'master', 'users'],
+    dinkes: ['dashboard', 'receipts', 'reports'],
+    apj: ['dashboard', 'receipts', 'kasir', 'apotek', 'live-opname', 'disposals', 'reports'],
+    gudang: ['dashboard', 'receipts', 'live-opname', 'disposals', 'reports'],
+    farmasi: ['dashboard', 'receipts', 'kasir', 'apotek', 'live-opname', 'reports'],
+    unit: ['dashboard', 'kasir', 'reports']
+  };
+
+  const ROLE_TAB_ACCESS = isCommercialMode ? COMMERCIAL_ROLE_TAB_ACCESS : PUSKESMAS_ROLE_TAB_ACCESS;
 
   const canAccessTab = (tab: string) => ROLE_TAB_ACCESS[activeRole]?.includes(tab) ?? false;
 
   const navigateToTab = (tab: string) => {
     if (!canAccessTab(tab)) {
-      addNotification('warning', 'Menu tersebut tidak tersedia untuk kewenangan akun Anda.');
+      addNotification('warning', 'Menu tersebut tidak tersedia pada mode atau kewenangan akun saat ini.');
       return;
     }
     setActiveTab(tab);
@@ -272,29 +321,40 @@ export default function App() {
     if (pane) pane.scrollTop = 0;
   }, [activeTab]);
 
-  // Never leave the content pane blank when the authenticated role cannot access a stale tab.
+  // Never leave the content pane blank when the authenticated role or facility mode cannot access a stale tab.
   useEffect(() => {
     if (!ROLE_TAB_ACCESS[activeRole]?.includes(activeTab)) {
       setActiveTab(ROLE_TAB_ACCESS[activeRole]?.[0] || 'dashboard');
     }
-  }, [activeRole, activeTab]);
+  }, [activeRole, activeTab, isCommercialMode]);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const NAV_ITEMS: Array<{ id: string; label: string; short: string; icon: React.ElementType; section?: string }> = [
-    { id: 'dashboard', label: 'Dashboard', short: 'Home', icon: LayoutDashboard, section: 'Ringkasan' },
-    { id: 'receipts', label: 'Penerimaan BAP / PBF', short: 'Terima', icon: Truck, section: 'Transaksi Gudang' },
-    { id: 'disposals', label: 'Retur, Rusak & Koreksi', short: 'Koreksi', icon: AlertTriangle, section: 'Transaksi Gudang' },
-    { id: 'ampra', label: 'Distribusi (Ampra Unit)', short: 'Ampra', icon: ArrowRightLeft, section: 'Transaksi Gudang' },
-    { id: 'apotek', label: 'Resep (Ruang Farmasi)', short: 'Resep', icon: Pill, section: 'Pelayanan & Pemakaian' },
-    { id: 'kasir', label: 'Kasir & POS Apotek', short: 'Kasir', icon: ShoppingCart, section: 'Pelayanan & Pemakaian' },
-    { id: 'satellites', label: 'Pemakaian Harian Unit', short: 'Unit', icon: Database, section: 'Pelayanan & Pemakaian' },
-    { id: 'reports', label: 'Laporan Terpadu', short: 'Laporan', icon: FileText, section: 'Pelaporan' },
-    { id: 'master', label: 'Master Obat, BMHP & Unit', short: 'Master', icon: Database, section: 'Master Data' },
-    { id: 'opening-reconciliation', label: 'Rekonsiliasi Opening Stock', short: 'Opening', icon: ShieldCheck, section: 'Pengaturan' },
-    { id: 'users', label: 'Pengguna & Hak Akses', short: 'User', icon: ShieldCheck, section: 'Pengaturan' }
-  ];
+  const NAV_ITEMS: Array<{ id: string; label: string; short: string; icon: React.ElementType; section?: string }> = isCommercialMode
+    ? [
+        { id: 'dashboard', label: 'Dashboard Apotek', short: 'Home', icon: LayoutDashboard, section: 'Ringkasan' },
+        { id: 'receipts', label: 'Penerimaan & Margin Harga', short: 'Terima', icon: Truck, section: 'Penerimaan & Stok' },
+        { id: 'live-opname', label: 'Stok Opname (Tanpa Tutup Toko)', short: 'Opname', icon: ClipboardCheck, section: 'Penerimaan & Stok' },
+        { id: 'kasir', label: 'Aplikasi Kasir Penjualan', short: 'Kasir', icon: ShoppingCart, section: 'Penjualan Apotek' },
+        { id: 'apotek', label: 'Layanan Resep Dokter', short: 'Resep', icon: Pill, section: 'Penjualan Apotek' },
+        { id: 'disposals', label: 'Retur PBF & Koreksi Stok', short: 'Retur', icon: AlertTriangle, section: 'Penerimaan & Stok' },
+        { id: 'reports', label: 'Laporan Penjualan & Omzet', short: 'Omzet', icon: FileText, section: 'Pelaporan' },
+        { id: 'master', label: 'Master Obat & BMHP', short: 'Master', icon: Database, section: 'Pengaturan' },
+        { id: 'users', label: 'Pegawai (1 Akun = 1 Orang)', short: 'Pegawai', icon: ShieldCheck, section: 'Pengaturan' }
+      ]
+    : [
+        { id: 'dashboard', label: 'Dashboard Puskesmas', short: 'Home', icon: LayoutDashboard, section: 'Ringkasan' },
+        { id: 'receipts', label: 'Penerimaan BAP / PBF', short: 'Terima', icon: Truck, section: 'Transaksi Gudang' },
+        { id: 'disposals', label: 'Retur, Rusak & Koreksi', short: 'Koreksi', icon: AlertTriangle, section: 'Transaksi Gudang' },
+        { id: 'ampra', label: 'Distribusi (Ampra Unit)', short: 'Ampra', icon: ArrowRightLeft, section: 'Transaksi Gudang' },
+        { id: 'apotek', label: 'Pelayanan & Akumulasi e-Puskesmas', short: 'e-Pusk', icon: Pill, section: 'Pelayanan & Pemakaian' },
+        { id: 'satellites', label: 'Pemakaian Harian Unit', short: 'Unit', icon: Database, section: 'Pelayanan & Pemakaian' },
+        { id: 'reports', label: 'Laporan Terpadu Puskesmas', short: 'Laporan', icon: FileText, section: 'Pelaporan' },
+        { id: 'master', label: 'Master Obat, BMHP & Unit', short: 'Master', icon: Database, section: 'Master Data' },
+        { id: 'opening-reconciliation', label: 'Rekonsiliasi Opening Stock', short: 'Opening', icon: ShieldCheck, section: 'Pengaturan' },
+        { id: 'users', label: 'Pengguna & Hak Akses', short: 'User', icon: ShieldCheck, section: 'Pengaturan' }
+      ];
 
   const visibleNavItems = NAV_ITEMS.filter(item => canAccessTab(item.id));
   const activeNavItem = visibleNavItems.find(item => item.id === activeTab) || visibleNavItems[0];
@@ -408,12 +468,19 @@ export default function App() {
           const data = docSnap.data();
           if (data.systemDate) setSystemDate(data.systemDate);
           
+          if (data.facilityMode === 'puskesmas' || data.facilityMode === 'apotek_komersil') {
+            try {
+              localStorage.setItem('sifp_facility_mode', data.facilityMode);
+              localStorage.setItem('sifp_facility_mode_v1', data.facilityMode);
+            } catch { /* ignore */ }
+          }
           setSystemConfig(prev => ({
             ...prev,
             headerTitle: data.headerTitle || prev.headerTitle,
             headerSubtitle: data.headerSubtitle || prev.headerSubtitle,
             footerText: data.footerText || prev.footerText,
-            sidebarVisible: data.sidebarVisible !== undefined ? data.sidebarVisible : prev.sidebarVisible
+            sidebarVisible: data.sidebarVisible !== undefined ? data.sidebarVisible : prev.sidebarVisible,
+            facilityMode: data.facilityMode || prev.facilityMode
           }));
         }
       }, (error) => addNotification('error', `Konfigurasi sistem gagal dimuat: ${error?.message || 'koneksi ditolak'}`));
@@ -662,9 +729,16 @@ export default function App() {
 
   const handleUpdateSystemConfig = async (configUpdate: Partial<SystemConfig>) => {
     try {
+      if (configUpdate.facilityMode) {
+        try {
+          localStorage.setItem('sifp_facility_mode', configUpdate.facilityMode);
+          localStorage.setItem('sifp_facility_mode_v1', configUpdate.facilityMode);
+        } catch { /* ignore */ }
+      }
       const mergedConfig = { ...systemConfig, ...configUpdate };
+      setSystemConfig(mergedConfig);
       await setDoc(doc(db, 'system', 'config'), mergedConfig);
-      addNotification('success', 'Konfigurasi Sistem (UI) berhasil diperbarui secara real-time!');
+      addNotification('success', 'Konfigurasi Sistem (UI & Mode Sasaran) berhasil diperbarui secara real-time!');
     } catch (e) {
       console.error(e);
       addNotification('error', "Gagal memperbarui struktur Konfigurasi Sistem!");
@@ -819,6 +893,83 @@ export default function App() {
     }
   };
 
+  const handleApplyLiveStockAdjustment = async (
+    unitId: string,
+    medicineId: string,
+    newPhysicalQty: number,
+    record: LiveOpnameRecord
+  ): Promise<void> => {
+    try {
+      const targetQty = Math.max(0, Math.round(Number(newPhysicalQty || 0)));
+      const currentUnitStocks = { ...(stocks[unitId] || {}) };
+      const existingMedStock = currentUnitStocks[medicineId] || { total: 0, batches: [] };
+      const currentTotal = Number(existingMedStock.total || 0);
+      const diff = targetQty - currentTotal;
+
+      let nextBatches = Array.isArray(existingMedStock.batches)
+        ? existingMedStock.batches.map(b => ({ ...b }))
+        : [];
+      nextBatches.sort((a, b) => new Date(a.expDate).getTime() - new Date(b.expDate).getTime());
+
+      if (diff < 0) {
+        let toReduce = Math.abs(diff);
+        for (const batch of nextBatches) {
+          if (toReduce <= 0) break;
+          const deduct = Math.min(batch.quantity, toReduce);
+          batch.quantity -= deduct;
+          toReduce -= deduct;
+        }
+        nextBatches = nextBatches.filter(b => b.quantity > 0);
+      } else if (diff > 0) {
+        if (nextBatches.length > 0) {
+          nextBatches[nextBatches.length - 1].quantity += diff;
+        } else {
+          nextBatches.push({
+            batchNo: `OPNAME-${systemDate.replace(/-/g, '')}`,
+            expDate: `${Number(systemDate.slice(0, 4)) + 2}-${systemDate.slice(5, 10)}`,
+            quantity: diff
+          });
+        }
+      }
+
+      const recomputedTotal = nextBatches.reduce((s, b) => s + Number(b.quantity || 0), 0);
+      currentUnitStocks[medicineId] = {
+        total: recomputedTotal,
+        batches: nextBatches
+      };
+
+      setStocks(prev => ({ ...prev, [unitId]: currentUnitStocks }));
+      await setDoc(doc(db, 'stocks', unitId), currentUnitStocks);
+
+      // Catat juga ke disposals sebagai berita acara koreksi opname live bila ada selisih
+      if (record.varianceQty !== 0) {
+        const reasonDetail = `Stok Opname Live Tanpa Tutup Toko (${record.rackLocation}) • Snapshot: ${record.systemStockAtSnapshot}, Terjual saat hitung: ${record.soldDuringOpnameQty}, Fisik: ${record.physicalCountedQty}, Selisih: ${record.varianceQty > 0 ? `+${record.varianceQty}` : record.varianceQty}`;
+        const opnameAuditDoc: Disposal = {
+          id: `BA-OPNAME-${record.id}`,
+          documentNo: `BA-LIVE-OPNAME/${systemDate.replace(/-/g, '')}/${record.medicineId}`,
+          date: systemDate,
+          timestamp: new Date().toISOString(),
+          type: 'Retur',
+          isApprovedAPJ: true,
+          officerName: userName,
+          recipientName: `Stok Opname Live (${unitId})`,
+          items: [
+            {
+              medicineId: record.medicineId,
+              batchNo: nextBatches[0]?.batchNo || 'OPNAME-LIVE',
+              qty: Math.abs(record.varianceQty),
+              reason: reasonDetail
+            }
+          ]
+        };
+        await setDoc(doc(db, 'disposals', opnameAuditDoc.id), opnameAuditDoc).catch(() => {});
+      }
+    } catch (e: any) {
+      console.error(e);
+      addNotification('error', e?.message || 'Gagal memposting penyesuaian Stok Opname Live.');
+    }
+  };
+
   if (!currentUser) {
     return (
       <>
@@ -859,12 +1010,65 @@ export default function App() {
             <button onClick={handleLogout} type="button" title="Keluar" className="h-10 w-10 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60 transition" aria-label="Keluar dari aplikasi"><LogOut className="w-4 h-4" /></button>
           </div>
         </div>
-        <div className="h-9 border-t border-slate-100 px-4 sm:px-6 lg:px-7 flex items-center gap-2 text-[10px] bg-slate-50/80"><span className="text-slate-500 font-semibold">SIFP</span><ChevronRight className="w-3 h-3 text-slate-300" /><span className="font-semibold text-emerald-700">{activeNavItem?.label || 'Dashboard'}</span><span className="ml-auto hidden sm:inline-flex items-center gap-1.5 text-slate-600"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />Data real-time</span></div>
+        <div className="min-h-10 py-1.5 border-t border-slate-100 px-3 sm:px-6 lg:px-7 flex flex-wrap items-center justify-between gap-2 text-[10px] bg-slate-50/90">
+          <div className="flex items-center gap-2">
+            <span className="text-slate-500 font-semibold">{isCommercialMode ? 'APOTEK POS' : 'SIFP'}</span>
+            <ChevronRight className="w-3 h-3 text-slate-300" />
+            <span className="font-semibold text-emerald-700">{activeNavItem?.label || 'Dashboard'}</span>
+          </div>
+          <div className="flex items-center gap-2 ml-auto">
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs" role="group" aria-label="Pilih Mode Sasaran Aplikasi">
+              <button
+                type="button"
+                onClick={() => handleToggleFacilityMode('puskesmas')}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition-all ${
+                  !isCommercialMode
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+                title="Mode Farmasi Puskesmas (Termasuk Distribusi Ampra Unit & Pemakaian Pustu)"
+              >
+                🏥 Farmasi Puskesmas
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleFacilityMode('apotek_komersil')}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition-all ${
+                  isCommercialMode
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+                title="Mode Apotek Komersil (Tanpa Ampra Unit: Fokus Penerimaan + Margin Item, Penjualan & Laporan)"
+              >
+                🏪 Apotek Komersil
+              </button>
+            </div>
+            <span className="hidden lg:inline-flex items-center gap-1.5 text-slate-600">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Data real-time
+            </span>
+          </div>
+        </div>
       </header>
       <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden" id="app-workspace">
         <aside className={`hidden md:flex shrink-0 flex-col border-r border-teal-700/70 bg-[#116b63] text-white shadow-xl transition-[width] duration-300 ${sidebarCollapsed ? 'w-[76px]' : 'w-[270px]'}`}>
           <div className="flex-1 overflow-y-auto px-3 py-4">
-            {!sidebarCollapsed && <div className="mb-5 border-b border-teal-400/25 px-3 pb-4"><div className="flex items-center gap-2 text-base font-black tracking-[0.08em] text-white"><HeartPulse className="h-6 w-6 text-teal-200" />SIMF APP</div><p className="mt-1 pl-8 text-xs font-medium text-teal-200">Puskesmas Terpadu</p></div>}
+            {!sidebarCollapsed && (
+              <div className="mb-4 border-b border-teal-400/25 px-3 pb-4">
+                <div className="flex items-center gap-2 text-base font-black tracking-[0.08em] text-white">
+                  <HeartPulse className="h-6 w-6 text-teal-200" />
+                  {isCommercialMode ? 'SIM-APOTEK' : 'SIMF APP'}
+                </div>
+                <p className="mt-1 pl-8 text-xs font-medium text-teal-200">
+                  {isCommercialMode ? 'Apotek Komersil & POS' : 'Puskesmas Terpadu'}
+                </p>
+                <div className="mt-2.5 pl-8">
+                  <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider ${isCommercialMode ? 'bg-indigo-500/30 text-indigo-100 border border-indigo-300/30' : 'bg-emerald-500/30 text-emerald-100 border border-emerald-300/30'}`}>
+                    {isCommercialMode ? 'Tanpa Ampra Unit' : 'Mode Puskesmas & Unit'}
+                  </span>
+                </div>
+              </div>
+            )}
             <nav className="space-y-1" aria-label="Navigasi utama">
               {visibleNavItems.map((item, index) => {
                 const Icon = item.icon; const active = activeTab === item.id;
@@ -880,27 +1084,32 @@ export default function App() {
               })}
             </nav>
           </div>
-          {!sidebarCollapsed && <div className="border-t border-teal-400/20 bg-[#0d5d56] p-3"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-full bg-teal-200 font-black text-teal-800">{userName.slice(0,2).toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-bold text-white">{userName}</p><p className="truncate text-[10px] text-teal-200">{roleLabel} • Puskesmas</p></div></div></div>}
+          {!sidebarCollapsed && <div className="border-t border-teal-400/20 bg-[#0d5d56] p-3"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-full bg-teal-200 font-black text-teal-800">{userName.slice(0,2).toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-bold text-white">{userName}</p><p className="truncate text-[10px] text-teal-200">{roleLabel} • {isCommercialMode ? 'Apotek Komersil' : 'Puskesmas'}</p></div></div></div>}
         </aside>
         {mobileNavOpen && <div className="md:hidden fixed inset-0 z-[80] bg-slate-950/45 backdrop-blur-[3px] p-2.5" onClick={() => setMobileNavOpen(false)}>
           <aside className="flex h-[calc(100dvh-1.25rem)] w-[88%] max-w-[340px] flex-col overflow-hidden rounded-[28px] border border-white/15 bg-[#0c625a] text-white shadow-[0_24px_70px_rgba(2,44,40,.38)]" onClick={e => e.stopPropagation()}>
             <div className="shrink-0 border-b border-white/10 bg-gradient-to-br from-[#0f766e] to-[#0b5b54] px-4 pb-4 pt-4">
               <div className="flex items-center justify-between">
-                <div className="flex min-w-0 items-center gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/12 ring-1 ring-white/15"><HeartPulse className="h-6 w-6 text-emerald-200"/></div><div className="min-w-0"><p className="truncate text-[15px] font-black text-white">SIMF Puskesmas</p><p className="truncate text-[10px] font-semibold text-teal-100">Farmasi terpadu • {roleLabel}</p></div></div>
+                <div className="flex min-w-0 items-center gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/12 ring-1 ring-white/15"><HeartPulse className="h-6 w-6 text-emerald-200"/></div><div className="min-w-0"><p className="truncate text-[15px] font-black text-white">{isCommercialMode ? 'SIM Apotek Komersil' : 'SIMF Puskesmas'}</p><p className="truncate text-[10px] font-semibold text-teal-100">{isCommercialMode ? 'Penerimaan • Penjualan • Laporan' : `Farmasi terpadu • ${roleLabel}`}</p></div></div>
                 <button type="button" onClick={() => setMobileNavOpen(false)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-white ring-1 ring-white/15 active:scale-95" aria-label="Tutup navigasi"><X className="h-5 w-5"/></button>
               </div>
-              <div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#094f49]/65 p-3 ring-1 ring-white/10"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 font-black text-emerald-800">{userName.slice(0,2).toUpperCase()}</div><div className="min-w-0 flex-1"><p className="truncate text-xs font-bold text-white">{userName}</p><p className="truncate text-[10px] text-teal-100">{roleLabel} • Puskesmas</p></div><span className="h-2.5 w-2.5 rounded-full bg-emerald-300 ring-4 ring-emerald-300/15"/></div>
+              <div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#094f49]/65 p-3 ring-1 ring-white/10"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 font-black text-emerald-800">{userName.slice(0,2).toUpperCase()}</div><div className="min-w-0 flex-1"><p className="truncate text-xs font-bold text-white">{userName}</p><p className="truncate text-[10px] text-teal-100">{roleLabel} • {isCommercialMode ? 'Apotek Komersil' : 'Puskesmas'}</p></div><span className="h-2.5 w-2.5 rounded-full bg-emerald-300 ring-4 ring-emerald-300/15"/></div>
             </div>
             <nav className="mobile-app-drawer flex-1 overflow-y-auto overscroll-contain px-3 py-2.5" aria-label="Navigasi mobile">{visibleNavItems.map((item,index) => { const Icon=item.icon; const active=activeTab===item.id; const sectionChanged=index===0||visibleNavItems[index-1].section!==item.section; return <React.Fragment key={item.id}>{sectionChanged&&<div className="px-2 pb-1.5 pt-3 text-[9px] font-black uppercase tracking-[0.18em] text-teal-200/90">{item.section}</div>}<button type="button" onClick={() => navigateToTab(item.id)} className={`relative mb-1 flex min-h-[46px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left text-[12px] font-semibold transition-all active:scale-[.985] ${active?'bg-white text-[#0b554f] shadow-[0_8px_22px_rgba(3,50,46,.18)]':'text-teal-50 hover:bg-white/10'}`}><span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${active?'bg-emerald-50 text-emerald-700':'bg-white/8 text-teal-200'}`}><Icon className="h-[19px] w-[19px]"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span>{active&&<span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"/>}</button></React.Fragment>; })}</nav>
             <div className="shrink-0 border-t border-white/10 bg-[#0a574f] p-3"><button type="button" onClick={() => setMobileNavOpen(false)} className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 text-xs font-bold text-white ring-1 ring-white/10 active:scale-[.985]"><X className="h-4 w-4"/>Tutup Menu</button></div>
           </aside></div>}
         <section className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain bg-[#f0fdf4]" id="scrollable-content-area">
           <div className="mx-auto w-full max-w-[1600px] px-3 sm:px-5 lg:px-7 py-4 sm:py-6">
-            <div className="mb-4 flex items-center justify-between gap-3"><div className="min-w-0"><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,.65)]" /><span className="text-[9px] font-mono uppercase tracking-[0.2em] text-slate-400">Modul aktif</span></div><h2 className="mt-1 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 break-words">{activeNavItem?.label || 'Dashboard'}</h2></div><div className="hidden sm:flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><CircleUserRound className="w-3.5 h-3.5 text-emerald-600" /><span className="text-[10px] font-semibold text-slate-600">{roleLabel}</span></div></div>
+            <div className="mb-4 flex items-center justify-between gap-3"><div className="min-w-0"><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,.65)]" /><span className="text-[9px] font-mono uppercase tracking-[0.2em] text-slate-400">Modul aktif • {isCommercialMode ? 'Mode Apotek Komersil' : 'Mode Farmasi Puskesmas'}</span></div><h2 className="mt-1 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 break-words">{activeNavItem?.label || 'Dashboard'}</h2></div><div className="hidden sm:flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><CircleUserRound className="w-3.5 h-3.5 text-emerald-600" /><span className="text-[10px] font-semibold text-slate-600">{roleLabel}</span></div></div>
             <main className="min-w-0 w-full pb-20 space-y-6" id="main-content-pane">
           <ModuleErrorBoundary key={activeTab} moduleName={activeNavItem?.label || activeTab} onError={(message)=>addNotification('error',message)} onRetry={()=>window.location.reload()} onHome={()=>setActiveTab('dashboard')}>
-          <div className="mb-3 rounded-xl border border-emerald-100 bg-white px-3 py-2 text-[10px] text-slate-500 shadow-sm" id="module-render-status">
-            <span className="font-bold text-emerald-700">Modul aktif:</span> {activeNavItem?.label || activeTab} <span className="mx-1">•</span> <span>{activeRole.toUpperCase()}</span>
+          <div className="mb-3 rounded-xl border border-emerald-100 bg-white px-3 py-2 text-[10px] text-slate-500 shadow-sm flex flex-wrap items-center justify-between gap-2" id="module-render-status">
+            <div>
+              <span className="font-bold text-emerald-700">Modul aktif:</span> {activeNavItem?.label || activeTab} <span className="mx-1">•</span> <span>{activeRole.toUpperCase()}</span>
+            </div>
+            <div className="text-[10px] font-semibold text-slate-600">
+              Sasaran Aktif: <span className={isCommercialMode ? 'font-extrabold text-indigo-700' : 'font-extrabold text-emerald-700'}>{isCommercialMode ? 'Apotek Komersil (Margin Item, Kasir, Opname Tanpa Tutup Toko & Omzet Bulanan)' : 'Farmasi Puskesmas (Tanpa Penjualan • Akumulasi e-Puskesmas & Ampra Unit)'}</span>
+            </div>
           </div>
           
           {activeTab === 'dashboard' && (
@@ -911,6 +1120,9 @@ export default function App() {
               ampras={ampras}
               prescriptions={prescriptions}
               usages={usages}
+              posTransactions={posTransactions}
+              facilityMode={facilityMode}
+              onSwitchFacilityMode={handleToggleFacilityMode}
               systemDate={systemDate}
               onSetSystemDate={handleSetSystemDate}
               onNavigateChange={(view) => navigateToTab(view)}
@@ -925,6 +1137,7 @@ export default function App() {
             <UserManagementView
               users={users}
               units={units}
+              facilityMode={facilityMode}
               onAddUser={handleAddUser}
               onUpdateUser={handleUpdateUser}
               onDeleteUser={handleDeleteUser}
@@ -935,7 +1148,7 @@ export default function App() {
             <MasterDataView
               medicines={medicines}
               units={units}
-              systemConfig={systemConfig}
+              systemConfig={{ ...systemConfig, facilityMode }}
               onAddMedicine={handleAddMedicine}
               onUpdateMedicine={handleUpdateMedicine}
               onDeleteMedicine={handleDeleteMedicine}
@@ -947,13 +1160,12 @@ export default function App() {
           )}
 
           {activeTab === 'receipts' && canAccessTab('receipts') && (
-            <>
-            <MobileReceiptsView receipts={receipts} medicines={medicines} />
-            <div className="hidden md:block"><PenerimaanGudangView
+            <PenerimaanGudangView
               medicines={medicines}
               receipts={receipts}
               activeRole={activeRole as any}
               userName={userName}
+              facilityMode={facilityMode}
               onAddReceipt={handleAddReceipt}
               onVerifyReceipt={handleVerifyReceipt}
               onDeleteReceipt={handleDeleteReceipt}
@@ -961,8 +1173,20 @@ export default function App() {
               systemDate={systemDate}
               onNotify={addNotification}
               onNavigateChange={(view) => navigateToTab(view)}
-            /></div>
-            </>
+            />
+          )}
+
+          {activeTab === 'live-opname' && canAccessTab('live-opname') && (
+            <LiveStockOpnameView
+              medicines={medicines}
+              stocks={stocks}
+              posTransactions={posTransactions}
+              prescriptions={prescriptions}
+              userName={userName}
+              systemDate={systemDate}
+              onApplyStockAdjustment={handleApplyLiveStockAdjustment}
+              onNotify={addNotification}
+            />
           )}
 
           {activeTab === 'disposals' && canAccessTab('disposals') && (
@@ -1009,6 +1233,7 @@ export default function App() {
               medicines={medicines}
               prescriptions={prescriptions}
               stocks={stocks}
+              facilityMode={facilityMode}
               onAddPrescription={handleAddPrescription}
               onDeletePrescription={handleDeletePrescription}
               onUpdatePrescription={handleUpdatePrescription}
@@ -1066,6 +1291,8 @@ export default function App() {
               prescriptions={prescriptions.filter(x => !reversedTransactionKeys.has(`prescription:${x.id}`))}
               usages={usages.filter(x => !reversedTransactionKeys.has(`usage:${x.id}`))}
               disposals={disposals.filter(x => !reversedTransactionKeys.has(`disposal:${x.id}`))}
+              posTransactions={posTransactions}
+              facilityMode={facilityMode}
               userName={userName}
               onNotify={addNotification}
               onNavigateChange={(view) => navigateToTab(view)}

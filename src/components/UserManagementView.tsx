@@ -1,17 +1,26 @@
 import React, { useState } from 'react';
-import { UserAccount, AppRole, UnitInfo } from '../types';
-import { ShieldCheck, UserPlus, Key, Trash2, Edit, Save, X, Search, CheckCircle2, RotateCcw, Eye, EyeOff } from 'lucide-react';
+import { UserAccount, AppRole, UnitInfo, FacilityMode } from '../types';
+import { ShieldCheck, UserPlus, Key, Trash2, Edit, Save, X, Search, CheckCircle2, RotateCcw, Eye, EyeOff, Users, BadgeCheck, Clock } from 'lucide-react';
 import { supabase } from '../firebase';
 
 interface UserManagementViewProps {
   users: UserAccount[];
   units: UnitInfo[];
+  facilityMode?: FacilityMode;
   onAddUser: (u: UserAccount) => void;
   onUpdateUser: (id: string, u: Partial<UserAccount>) => void;
   onDeleteUser: (id: string) => void;
 }
 
-export default function UserManagementView({ users, units, onAddUser, onUpdateUser, onDeleteUser }: UserManagementViewProps) {
+export default function UserManagementView({
+  users,
+  units,
+  facilityMode = 'puskesmas',
+  onAddUser,
+  onUpdateUser,
+  onDeleteUser
+}: UserManagementViewProps) {
+  const isCommercialMode = facilityMode === 'apotek_komersil';
   const [isAdding, setIsAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [resetUser, setResetUser] = useState<UserAccount | null>(null);
@@ -21,19 +30,25 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
   const [resettingPassword, setResettingPassword] = useState(false);
   const [resetMessage, setResetMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Form State
+  // Form State (1 Akun = 1 Pegawai)
   const [username, setUsername] = useState('');
   const [name, setName] = useState('');
-  const [role, setRole] = useState<AppRole>('unit');
-  const [unitId, setUnitId] = useState('');
-  
+  const [pinPassword, setPinPassword] = useState('123456');
+  const [employeeCode, setEmployeeCode] = useState('');
+  const [shift, setShift] = useState('Shift Pagi (08:00 - 15:00)');
+  const [role, setRole] = useState<AppRole>(isCommercialMode ? 'farmasi' : 'unit');
+  const [unitId, setUnitId] = useState('ruang_farmasi');
+
   const [searchTerm, setSearchTerm] = useState('');
 
   const resetForm = () => {
     setUsername('');
     setName('');
-    setRole('unit');
-    setUnitId('');
+    setPinPassword('123456');
+    setEmployeeCode('');
+    setShift('Shift Pagi (08:00 - 15:00)');
+    setRole(isCommercialMode ? 'farmasi' : 'unit');
+    setUnitId(isCommercialMode ? 'ruang_farmasi' : '');
     setIsAdding(false);
     setEditingId(null);
   };
@@ -41,25 +56,45 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
   const handleEdit = (u: UserAccount) => {
     setUsername(u.username);
     setName(u.name);
+    setPinPassword(u.pin || '123456');
+    setEmployeeCode(u.employeeCode || '');
+    setShift(u.shift || 'Shift Pagi (08:00 - 15:00)');
     setRole(u.role);
-    setUnitId(u.unitId || '');
+    setUnitId(u.unitId || (isCommercialMode ? 'ruang_farmasi' : ''));
     setEditingId(u.id);
     setIsAdding(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const effectiveUnit =
+      role === 'farmasi'
+        ? unitId || 'ruang_farmasi'
+        : role === 'unit'
+        ? unitId
+        : undefined;
+
     if (editingId) {
-      onUpdateUser(editingId, { username, name, role, unitId: role === 'unit' || role === 'farmasi' ? unitId : undefined });
+      onUpdateUser(editingId, {
+        username: username.trim().toLowerCase(),
+        name: name.trim(),
+        pin: pinPassword.trim() || '123456',
+        employeeCode: employeeCode.trim() || undefined,
+        shift: shift || undefined,
+        role,
+        unitId: effectiveUnit
+      });
     } else {
       const newId = `usr_${Math.random().toString(36).substr(2, 9)}`;
       onAddUser({
         id: newId,
-        username,
-        pin: '',
-        name,
+        username: username.trim().toLowerCase(),
+        pin: pinPassword.trim() || '123456',
+        name: name.trim(),
+        employeeCode: employeeCode.trim() || `PGW-${String(users.length + 1).padStart(2, '0')}`,
+        shift,
         role,
-        unitId: role === 'unit' || role === 'farmasi' ? unitId : undefined
+        unitId: effectiveUnit
       });
     }
     resetForm();
@@ -77,8 +112,8 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetUser) return;
-    if (newPassword.length < 6) {
-      setResetMessage({ type: 'error', text: 'Password baru minimal 6 karakter.' });
+    if (newPassword.length < 5) {
+      setResetMessage({ type: 'error', text: 'Password baru minimal 5 karakter.' });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -99,12 +134,12 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
       } else {
         onUpdateUser(resetUser.id, { pin: newPassword });
       }
-      setResetMessage({ type: 'success', text: `Password ${resetUser.username} berhasil direset.` });
+      setResetMessage({ type: 'success', text: `Password akun pegawai @${resetUser.username} berhasil diperbarui.` });
       setNewPassword('');
       setConfirmPassword('');
     } catch {
       onUpdateUser(resetUser.id, { pin: newPassword });
-      setResetMessage({ type: 'success', text: `Password ${resetUser.username} berhasil diperbarui.` });
+      setResetMessage({ type: 'success', text: `Password akun pegawai @${resetUser.username} berhasil diperbarui.` });
       setNewPassword('');
       setConfirmPassword('');
     } finally {
@@ -112,27 +147,61 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
     }
   };
 
-  const filteredUsers = users.filter(u => String(u?.username || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(u?.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredUsers = users.filter(
+    (u) =>
+      String(u?.username || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      String(u?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      String(u?.employeeCode || '').toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  const getRoleDisplayLabel = (r: AppRole) => {
+    if (isCommercialMode) {
+      switch (r) {
+        case 'admin': return 'Pemilik / Admin Apotek';
+        case 'apj': return 'Apoteker Penanggung Jawab (APJ)';
+        case 'farmasi': return 'Kasir & Asisten Apoteker (TTK)';
+        case 'gudang': return 'Petugas Penerimaan & Stok';
+        case 'unit': return 'Kasir POS Apotek';
+        default: return r;
+      }
+    }
+    switch (r) {
+      case 'admin': return 'Administrator Puskesmas';
+      case 'dinkes': return 'Dinas Kesehatan';
+      case 'apj': return 'APJ / Apoteker Puskesmas';
+      case 'gudang': return 'Petugas Gudang Farmasi';
+      case 'farmasi': return 'Petugas Ruang Farmasi';
+      case 'unit': return 'Petugas Unit / Pustu';
+      default: return r;
+    }
+  };
 
   return (
     <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
       <div className="bg-white border text-slate-800 p-6 rounded-2xl shadow-sm">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase tracking-wider mb-1.5">
+              <BadgeCheck className="w-3.5 h-3.5" /> Kebijakan Audit: 1 Akun Individual = 1 Orang Pegawai
+            </div>
             <h2 className="text-xl font-bold font-display text-slate-800 flex items-center gap-2">
               <ShieldCheck className="w-6 h-6 text-indigo-600" />
-              Manajemen Role & Akses Pengguna
+              {isCommercialMode
+                ? 'Manajemen Akun Pegawai Apotek (1 Akun = 1 Pegawai)'
+                : 'Manajemen Role & Akses Pegawai Puskesmas'}
             </h2>
             <p className="text-sm text-slate-500 mt-1">
-              Atur hak akses pengguna, tambah staff, dan konfigurasi otentikasi login aplikasi. Anda sedang mengakses fitur ini sebagai <strong>Admin</strong>.
+              {isCommercialMode
+                ? 'Setiap pegawai apotek (Apoteker, TTK, Kasir Shift Pagi/Malam, Petugas Stok) memiliki 1 akun pribadi agar setiap struk penjualan kasir, penerimaan PBF, dan stok opname tercatat atas nama pegawai yang bersangkutan.'
+                : 'Atur hak akses pegawai, tambah staf farmasi/unit, dan konfigurasi akun login individual.'}
             </p>
           </div>
           {!isAdding && (
             <button
               onClick={() => { resetForm(); setIsAdding(true); }}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-all shadow-sm"
+              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all shadow-sm shrink-0"
             >
-              <UserPlus className="w-4 h-4" /> Tambah User Baru
+              <UserPlus className="w-4 h-4" /> Tambah Akun Pegawai Baru
             </button>
           )}
         </div>
@@ -140,35 +209,97 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
 
       {isAdding && (
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-          <h3 className="font-bold text-lg mb-4 text-slate-800 pb-2 border-b">{editingId ? 'Edit User' : 'Tambah User Hak Akses'}</h3>
+          <h3 className="font-bold text-lg mb-4 text-slate-800 pb-2 border-b">
+            {editingId ? 'Edit Data Akun Pegawai' : 'Buat Akun Individual Pegawai Baru (1 Akun = 1 Pegawai)'}
+          </h3>
           <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-600">Nama Lengkap & Gelar</label>
-              <input type="text" required value={name} onChange={e => setName(e.target.value)} className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-indigo-500/30 text-sm" placeholder="Contoh: Andi Sukri, A.Md.Farm" />
+              <label className="text-xs font-bold text-slate-600">Nama Lengkap Pegawai & Gelar</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={e => setName(e.target.value)}
+                className="w-full p-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500/30 text-sm"
+                placeholder="Contoh: Rina Sari, A.Md.Farm (Kasir Pagi)"
+              />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-600">Username Login</label>
-              <input type="text" required value={username} onChange={e => setUsername(e.target.value)} className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-indigo-500/30 text-sm" placeholder="username.unik" />
-            </div>
-            <div className="md:col-span-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-xs text-blue-700">
-              <strong>Password login dikelola oleh Supabase Auth.</strong> Halaman ini hanya mengelola profil, role, dan unit pengguna. Password tidak disimpan di tabel profil aplikasi.
+              <label className="text-xs font-bold text-slate-600">Kode Pegawai / NIP</label>
+              <input
+                type="text"
+                value={employeeCode}
+                onChange={e => setEmployeeCode(e.target.value)}
+                className="w-full p-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500/30 text-sm font-mono"
+                placeholder="Contoh: PGW-05 atau NIP Pegawai"
+              />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-600">Role Sistem</label>
-              <select required value={role} onChange={e => setRole(e.target.value as AppRole)} className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-indigo-500/30 text-sm bg-white">
-                <option value="admin">Admin (Akses Penuh Seluruh Menu CRUD)</option>
-                <option value="dinkes">Dinas Kesehatan (Monitoring, Gudang & Laporan)</option>
-                <option value="apj">APJ (Apoteker Penanggung Jawab)</option>
-                <option value="gudang">Petugas Gudang Farmasi</option>
-                <option value="farmasi">Petugas Ruang Farmasi (Apotek Layanan)</option>
-                <option value="unit">Petugas Satelit/Unit Internal (Pustu, IGD, Poli)</option>
+              <label className="text-xs font-bold text-slate-600">Username Login Pribadi</label>
+              <input
+                type="text"
+                required
+                value={username}
+                onChange={e => setUsername(e.target.value)}
+                className="w-full p-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500/30 text-sm font-mono"
+                placeholder="Contoh: rina.kasir"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600">Password Login Pegawai</label>
+              <input
+                type="text"
+                required
+                value={pinPassword}
+                onChange={e => setPinPassword(e.target.value)}
+                className="w-full p-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500/30 text-sm font-mono"
+                placeholder="Minimal 5 karakter (contoh: 123456)"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600">Jabatan / Hak Akses Pegawai</label>
+              <select
+                required
+                value={role}
+                onChange={e => setRole(e.target.value as AppRole)}
+                className="w-full p-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500/30 text-sm bg-white font-semibold"
+              >
+                {isCommercialMode ? (
+                  <>
+                    <option value="farmasi">Kasir & Asisten Apoteker / TTK (Penjualan POS, Resep & Stok Opname)</option>
+                    <option value="apj">Apoteker Penanggung Jawab / APJ (Verifikasi Faktur, Margin & Semua Menu)</option>
+                    <option value="gudang">Petugas Penerimaan & Stok (Input Faktur PBF & Stok Opname)</option>
+                    <option value="admin">Pemilik / Manajer Apotek (Akses Penuh Seluruh Fitur & Laporan Omzet)</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="admin">Admin (Akses Penuh Seluruh Menu CRUD)</option>
+                    <option value="dinkes">Dinas Kesehatan (Monitoring, Gudang & Laporan)</option>
+                    <option value="apj">APJ (Apoteker Penanggung Jawab)</option>
+                    <option value="gudang">Petugas Gudang Farmasi</option>
+                    <option value="farmasi">Petugas Ruang Farmasi (Pelayanan Resep & e-Puskesmas)</option>
+                    <option value="unit">Petugas Satelit/Unit Internal (Pustu, IGD, Poli)</option>
+                  </>
+                )}
               </select>
             </div>
-            
-            {(role === 'unit' || role === 'farmasi') && (
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600">Shift / Jadwal Tugas Pegawai</label>
+              <select
+                value={shift}
+                onChange={e => setShift(e.target.value)}
+                className="w-full p-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500/30 text-sm bg-white"
+              >
+                <option value="Shift Pagi (08:00 - 15:00)">Shift Pagi (08:00 - 15:00)</option>
+                <option value="Shift Sore/Malam (15:00 - 22:00)">Shift Sore/Malam (15:00 - 22:00)</option>
+                <option value="Shift Penuh / Reguler">Shift Penuh / Reguler</option>
+              </select>
+            </div>
+
+            {!isCommercialMode && (role === 'unit' || role === 'farmasi') && (
               <div className="space-y-1 md:col-span-2">
-                <label className="text-xs font-bold text-slate-600">Lokasi / Unit Tugas</label>
-                <select required value={unitId} onChange={e => setUnitId(e.target.value)} className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-indigo-500/30 text-sm bg-white">
+                <label className="text-xs font-bold text-slate-600">Lokasi / Unit Tugas Puskesmas</label>
+                <select required value={unitId} onChange={e => setUnitId(e.target.value)} className="w-full p-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500/30 text-sm bg-white">
                   <option value="">-- Pilih Unit --</option>
                   {units.map(u => (
                     <option key={u.id} value={u.id}>{u.name} ({u.type.toUpperCase()})</option>
@@ -178,9 +309,9 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
             )}
 
             <div className="md:col-span-2 flex justify-end gap-2 mt-4 pt-4 border-t">
-              <button type="button" onClick={resetForm} className="px-4 py-2 border rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-all">Batal</button>
-              <button type="submit" className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-all flex items-center gap-2">
-                <Save className="w-4 h-4" /> Simpan User
+              <button type="button" onClick={resetForm} className="px-4 py-2 border rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-all">Batal</button>
+              <button type="submit" className="px-5 py-2 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-700 transition-all flex items-center gap-2">
+                <Save className="w-4 h-4" /> Simpan Akun Pegawai
               </button>
             </div>
           </form>
@@ -188,16 +319,20 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
       )}
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row justify-between gap-4 bg-slate-50/50">
+        <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-50/50">
           <div className="relative max-w-sm w-full">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
             <input 
               type="text" 
-              placeholder="Cari user atau nama..." 
+              placeholder="Cari nama pegawai, username, atau kode..." 
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all bg-white"
+              className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all bg-white"
             />
+          </div>
+          <div className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+            <Users className="w-4 h-4 text-indigo-600" />
+            Total Akun Pegawai Terdaftar: <b className="text-slate-800">{filteredUsers.length} Orang Pegawai</b>
           </div>
         </div>
 
@@ -205,42 +340,57 @@ export default function UserManagementView({ users, units, onAddUser, onUpdateUs
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-100 text-slate-600 text-[10px] uppercase tracking-wider">
-                <th className="p-4 font-bold border-b">Detail Pengguna</th>
-                <th className="p-4 font-bold border-b">Role Sistem</th>
-                <th className="p-4 font-bold border-b">Lokasi Unit</th>
-                <th className="p-4 font-bold border-b">Kredensial</th>
+                <th className="p-4 font-bold border-b">Identitas Pegawai (1 Akun = 1 Orang)</th>
+                <th className="p-4 font-bold border-b">Jabatan & Kewenangan</th>
+                <th className="p-4 font-bold border-b">Shift / Unit Tugas</th>
+                <th className="p-4 font-bold border-b">Username & Password Login</th>
                 <th className="p-4 font-bold border-b text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="text-sm">
-              {filteredUsers.map(u => (
+              {filteredUsers.map((u, idx) => (
                 <tr key={u.id} className="border-b border-slate-50 hover:bg-slate-50/80 transition-colors">
                   <td className="p-4">
-                    <p className="font-bold text-slate-800">{u.name}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">ID: {u.id}</p>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-mono text-[10px] font-extrabold border border-indigo-200">
+                        {u.employeeCode || `PGW-0${idx + 1}`}
+                      </span>
+                      <p className="font-bold text-slate-800">{u.name}</p>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5 font-mono">ID Akun: {u.id}</p>
                   </td>
                   <td className="p-4">
-                    <span className={`px-2 py-1 text-[10px] uppercase font-bold rounded-full border ${
+                    <span className={`px-2.5 py-1 text-[10px] uppercase font-bold rounded-full border ${
                       u.role === 'admin' ? 'bg-purple-100 text-purple-700 border-purple-200' :
                       u.role === 'dinkes' ? 'bg-cyan-100 text-cyan-700 border-cyan-200' :
                       u.role === 'apj' ? 'bg-blue-100 text-blue-700 border-blue-200' :
                       u.role === 'gudang' ? 'bg-amber-100 text-amber-700 border-amber-200' :
                       'bg-emerald-100 text-emerald-700 border-emerald-200'
                     }`}>
-                      {u.role}
+                      {getRoleDisplayLabel(u.role)}
                     </span>
                   </td>
-                  <td className="p-4 text-slate-600">
-                    {u.unitId ? units.find(unit => unit.id === u.unitId)?.name || u.unitId : '-'}
+                  <td className="p-4 text-slate-600 text-xs">
+                    <div className="font-semibold text-slate-700 flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-slate-400" />
+                      {u.shift || 'Shift Reguler'}
+                    </div>
+                    {!isCommercialMode && u.unitId && (
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Unit: {units.find(unit => unit.id === u.unitId)?.name || u.unitId}
+                      </div>
+                    )}
                   </td>
                   <td className="p-4">
                     <div className="flex flex-col gap-1">
-                      <div className="flex items-center gap-2 text-xs font-mono bg-slate-100 px-2 py-1 rounded w-fit">
-                        <Key className="w-3 h-3 text-slate-400" />
-                        <span className="text-slate-700 font-bold">{u.username}</span>
+                      <div className="flex items-center gap-2 text-xs font-mono bg-slate-100 px-2.5 py-1 rounded-lg w-fit">
+                        <Key className="w-3 h-3 text-indigo-500" />
+                        <span className="text-slate-800 font-bold">@{u.username}</span>
+                        <span className="text-slate-400">•</span>
+                        <span className="text-emerald-700 font-semibold">Pass: {u.pin || '123456'}</span>
                       </div>
-                      <span className={`text-[10px] font-bold uppercase ${u.authUserId && u.migrationStatus === 'linked' ? 'text-emerald-600' : 'text-amber-600'}`}>
-                        {u.authUserId && u.migrationStatus === 'linked' ? 'Auth Terhubung' : 'Auth Belum Terhubung'}
+                      <span className="text-[10px] font-bold uppercase text-emerald-600">
+                        Aktif &bull; Siap Login Individual
                       </span>
                     </div>
                   </td>

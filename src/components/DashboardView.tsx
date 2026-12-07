@@ -4,8 +4,8 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { Medicine, StockStore, Ampra, Prescription, DailyUsage, Receipt } from '../types';
-import { AlertTriangle, Package, FileText, ClipboardList, TrendingUp, Calendar, Zap, Bell, CheckCircle, ArrowRightLeft, Truck, Database, Activity, ArrowDownLeft } from 'lucide-react';
+import { Medicine, StockStore, Ampra, Prescription, DailyUsage, Receipt, PosTransaction, FacilityMode } from '../types';
+import { AlertTriangle, Package, FileText, ClipboardList, TrendingUp, Calendar, Zap, Bell, CheckCircle, ArrowRightLeft, Truck, Database, Activity, ArrowDownLeft, ShoppingCart, Tag } from 'lucide-react';
 
 interface DashboardViewProps {
   medicines: Medicine[];
@@ -14,6 +14,9 @@ interface DashboardViewProps {
   ampras: Ampra[];
   prescriptions: Prescription[];
   usages: DailyUsage[];
+  posTransactions?: PosTransaction[];
+  facilityMode?: FacilityMode;
+  onSwitchFacilityMode?: (mode: FacilityMode) => void;
   systemDate: string;
   onSetSystemDate: (date: string) => void;
   onNavigateChange: (view: string) => void;
@@ -26,11 +29,15 @@ export default function DashboardView({
   ampras,
   prescriptions,
   usages,
+  posTransactions = [],
+  facilityMode = 'puskesmas',
+  onSwitchFacilityMode,
   systemDate,
   onSetSystemDate,
   onNavigateChange,
 }: DashboardViewProps) {
   const [selectedChartPeriod, setSelectedChartPeriod] = useState<'all' | 'today' | 'month'>('all');
+  const isCommercial = facilityMode === 'apotek_komersil';
 
   // Helper to calculate months difference
   const getMonthsDiff = (targetDate: string, baseDate: string) => {
@@ -87,15 +94,19 @@ export default function DashboardView({
 
     const pendingAmpra = ampras.filter(a => a.status === 'Diajukan' || a.status === 'Disiapkan').length;
     const todayPrescriptions = prescriptions.filter(p => p.date === systemDate).length;
+    const validPosSales = posTransactions.filter(tx => tx.status === 'Lunas');
+    const totalPosRevenue = validPosSales.reduce((sum, tx) => sum + Number(tx.grandTotal || 0), 0);
 
     return {
       totalItemsInGudang,
       totalItemsInApotek,
       totalItemsInUnits,
       pendingAmpra,
-      todayPrescriptions
+      todayPrescriptions,
+      totalPosSalesCount: validPosSales.length,
+      totalPosRevenue
     };
-  }, [stocks, ampras, prescriptions, systemDate]);
+  }, [stocks, ampras, prescriptions, posTransactions, systemDate]);
 
   // Top Medicines Usage calculation
   const topMedicines = useMemo(() => {
@@ -128,6 +139,21 @@ export default function DashboardView({
       }
     });
 
+    // Also count direct POS OTC sales that deducted stock (only in Apotek Komersil mode)
+    if (isCommercial) {
+      posTransactions.filter(tx => tx.status === 'Lunas' && tx.deductStock).forEach(tx => {
+        const isMatch = selectedChartPeriod === 'all' ||
+                        (selectedChartPeriod === 'today' && tx.date === systemDate) ||
+                        (selectedChartPeriod === 'month' && tx.date.substring(0, 7) === systemDate.substring(0, 7));
+
+        if (isMatch) {
+          (Array.isArray(tx.items) ? tx.items : []).forEach(item => {
+            usageCounts[item.medicineId] = (usageCounts[item.medicineId] || 0) + Number(item.qty || 0);
+          });
+        }
+      });
+    }
+
     return Object.entries(usageCounts)
       .map(([medId, qty]) => {
         const med = medicines.find(m => m.id === medId);
@@ -141,7 +167,7 @@ export default function DashboardView({
       })
       .sort((a, b) => b.qty - a.qty)
       .slice(0, 5); // top 5
-  }, [usages, prescriptions, medicines, selectedChartPeriod, systemDate]);
+  }, [usages, prescriptions, posTransactions, medicines, selectedChartPeriod, systemDate]);
 
   // Max value for simple CSS bar chart
   const maxUsageQty = useMemo(() => {
@@ -177,21 +203,154 @@ export default function DashboardView({
       </div>
 
       {/* SIFP Interconnected Ecosystem Flow Map */}
-      <div className="bg-gradient-to-br from-slate-900 to-emerald-950 text-white rounded-2xl p-5 shadow-md border border-slate-800 space-y-4" id="sifp-ecosystem-pipeline">
+      <div className={`bg-gradient-to-br ${isCommercial ? 'from-slate-900 via-indigo-950 to-slate-900 border-indigo-900/60' : 'from-slate-900 to-emerald-950 border-slate-800'} text-white rounded-2xl p-5 shadow-md border space-y-4`} id="sifp-ecosystem-pipeline">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-white/10 pb-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-              <h3 className="font-display font-bold text-sm tracking-wide text-white uppercase">Visual Alur Ekosistem SIFP Terintegrasi</h3>
+              <span className={`w-2.5 h-2.5 rounded-full ${isCommercial ? 'bg-indigo-400' : 'bg-emerald-500'} animate-pulse`} />
+              <h3 className="font-display font-bold text-sm tracking-wide text-white uppercase">
+                {isCommercial ? 'Alur Operasional Apotek Komersil (Tanpa Ampra Unit)' : 'Visual Alur Ekosistem SIFP Puskesmas Terintegrasi'}
+              </h3>
             </div>
-            <p className="text-[11px] text-slate-200">Peta interaktif aliran obat: Penerimaan &rarr; Penyimpanan &rarr; Distribusi &rarr; Pelayanan &rarr; Audit</p>
+            <p className="text-[11px] text-slate-200">
+              {isCommercial
+                ? 'Penerimaan PBF + Atur Margin Per Item (Fast/Slow Moving, Generik/Paten) \u2192 Penjualan (Kasir & Resep) \u2192 Laporan'
+                : 'Peta interaktif aliran obat: Penerimaan \u2192 Penyimpanan \u2192 Distribusi (Ampra Unit) \u2192 Pelayanan \u2192 Audit'}
+            </p>
           </div>
-          <span className="text-[9px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 px-2 py-0.5 rounded font-mono uppercase font-bold self-start">
-            Status: Sinkron & Aktif
-          </span>
+          {onSwitchFacilityMode ? (
+            <div className="inline-flex items-center rounded-xl bg-white/10 p-0.5 border border-white/15 self-start">
+              <button
+                type="button"
+                onClick={() => onSwitchFacilityMode('puskesmas')}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${!isCommercial ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-200 hover:text-white'}`}
+              >
+                Farmasi Puskesmas
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchFacilityMode('apotek_komersil')}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${isCommercial ? 'bg-indigo-500 text-white shadow-xs' : 'text-slate-200 hover:text-white'}`}
+              >
+                Apotek Komersil
+              </button>
+            </div>
+          ) : (
+            <span className="text-[9px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 px-2 py-0.5 rounded font-mono uppercase font-bold self-start">
+              Status: Sinkron & Aktif
+            </span>
+          )}
         </div>
 
         {/* Horizontal Scrollable/Grid Pipeline */}
+        {isCommercial ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 relative" id="ecosystem-nodes-grid-commercial">
+            {/* Commercial Node 1: Penerimaan & Margin Harga Per Item */}
+            <div
+              onClick={() => onNavigateChange('receipts')}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 hover:border-indigo-400/60 p-4 rounded-xl transition-all cursor-pointer group space-y-2 relative"
+              id="node-receipts-commercial"
+            >
+              <div className="flex justify-between items-start">
+                <span className="text-[9px] font-mono text-indigo-300 font-bold uppercase tracking-wider block">1. PENERIMAAN & MARGIN</span>
+                <div className="p-1.5 bg-sky-500/20 text-sky-300 rounded-lg group-hover:scale-110 transition-transform">
+                  <Tag className="w-4 h-4" />
+                </div>
+              </div>
+              <div>
+                <p className="font-bold text-slate-100 text-xs">Penerimaan & Margin Item</p>
+                <p className="text-[10px] text-slate-300 mt-1">Atur harga jual sesuai margin per item (Fast/Slow, Generik/Paten)</p>
+              </div>
+              <div className="bg-sky-500/15 text-sky-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
+                {receipts.length} Faktur Masuk
+              </div>
+            </div>
+
+            {/* Commercial Node 2: Penjualan Kasir & POS */}
+            <div
+              onClick={() => onNavigateChange('kasir')}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 hover:border-indigo-400/60 p-4 rounded-xl transition-all cursor-pointer group space-y-2 relative"
+              id="node-kasir-commercial"
+            >
+              <div className="flex justify-between items-start">
+                <span className="text-[9px] font-mono text-emerald-300 font-bold uppercase tracking-wider block">2. PENJUALAN KASIR</span>
+                <div className="p-1.5 bg-emerald-500/20 text-emerald-300 rounded-lg group-hover:scale-110 transition-transform">
+                  <ShoppingCart className="w-4 h-4" />
+                </div>
+              </div>
+              <div>
+                <p className="font-bold text-slate-100 text-xs">Aplikasi Kasir Penjualan</p>
+                <p className="text-[10px] text-slate-300 mt-1">Harga jual otomatis mengikuti margin item & cetak struk</p>
+              </div>
+              <div className="bg-emerald-500/15 text-emerald-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
+                {metrics.totalPosSalesCount} Nota Lunas
+              </div>
+            </div>
+
+            {/* Commercial Node 3: Stok Opname Live (Tanpa Tutup Toko) */}
+            <div
+              onClick={() => onNavigateChange('live-opname')}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 hover:border-indigo-400/60 p-4 rounded-xl transition-all cursor-pointer group space-y-2 relative"
+              id="node-opname-commercial"
+            >
+              <div className="flex justify-between items-start">
+                <span className="text-[9px] font-mono text-cyan-300 font-bold uppercase tracking-wider block">3. STOK OPNAME LIVE</span>
+                <div className="p-1.5 bg-cyan-500/20 text-cyan-300 rounded-lg group-hover:scale-110 transition-transform">
+                  <ClipboardList className="w-4 h-4" />
+                </div>
+              </div>
+              <div>
+                <p className="font-bold text-slate-100 text-xs">Opname Tanpa Tutup Toko</p>
+                <p className="text-[10px] text-slate-300 mt-1">Hitung fisik per rak sementara kasir tetap melayani transaksi</p>
+              </div>
+              <div className="bg-cyan-500/15 text-cyan-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
+                Rolling Snapshot
+              </div>
+            </div>
+
+            {/* Commercial Node 4: Pelayanan Resep */}
+            <div
+              onClick={() => onNavigateChange('apotek')}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 hover:border-indigo-400/60 p-4 rounded-xl transition-all cursor-pointer group space-y-2 relative"
+              id="node-apotek-commercial"
+            >
+              <div className="flex justify-between items-start">
+                <span className="text-[9px] font-mono text-amber-300 font-bold uppercase tracking-wider block">4. PELAYANAN RESEP</span>
+                <div className="p-1.5 bg-amber-500/20 text-amber-300 rounded-lg group-hover:scale-110 transition-transform">
+                  <Zap className="w-4 h-4" />
+                </div>
+              </div>
+              <div>
+                <p className="font-bold text-slate-100 text-xs">Tebus Resep & Racikan</p>
+                <p className="text-[10px] text-slate-300 mt-1">Potong stok FEFO langsung dan teruskan tagihan ke Kasir</p>
+              </div>
+              <div className="bg-amber-500/15 text-amber-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
+                {prescriptions.length} Resep Terlayani
+              </div>
+            </div>
+
+            {/* Commercial Node 5: Laporan Penjualan & Omzet Bulanan */}
+            <div
+              onClick={() => onNavigateChange('reports')}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 hover:border-indigo-400/60 p-4 rounded-xl transition-all cursor-pointer group space-y-2 relative"
+              id="node-reports-commercial"
+            >
+              <div className="flex justify-between items-start">
+                <span className="text-[9px] font-mono text-fuchsia-300 font-bold uppercase tracking-wider block">5. OMZET BULANAN</span>
+                <div className="p-1.5 bg-fuchsia-500/20 text-fuchsia-300 rounded-lg group-hover:scale-110 transition-transform">
+                  <FileText className="w-4 h-4" />
+                </div>
+              </div>
+              <div>
+                <p className="font-bold text-slate-100 text-xs">Laporan Penjualan & Omzet</p>
+                <p className="text-[10px] text-slate-300 mt-1">Omzet bulanan, HPP, laba kotor & kinerja per akun pegawai</p>
+              </div>
+              <div className="bg-fuchsia-500/15 text-fuchsia-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
+                Rp {metrics.totalPosRevenue.toLocaleString('id-ID')}
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3.5 relative" id="ecosystem-nodes-grid">
           
           {/* Node 1: Penerimaan */}
@@ -263,25 +422,25 @@ export default function DashboardView({
             <div className="absolute right-2 bottom-2 text-white/70 text-[10px] font-bold group-hover:text-white transition-colors">&rarr;</div>
           </div>
 
-          {/* Node 4: Pelayanan Resep */}
+          {/* Node 4: Pelayanan Resep & Akumulasi e-Puskesmas */}
           <div 
             onClick={() => onNavigateChange('apotek')}
             className="bg-white/5 hover:bg-white/10 border border-white/5 hover:border-emerald-500/50 p-3.5 rounded-xl transition-all cursor-pointer group space-y-2 relative shadow-xs" 
-            title="Klik untuk melayani Resep Dokter"
+            title="Klik untuk melayani Resep & Akumulasi Inputan e-Puskesmas"
             id="node-prescriptions"
           >
             <div className="flex justify-between items-start">
-              <span className="text-[9px] font-mono text-emerald-300 font-bold uppercase tracking-wider block">4. LAYANI</span>
+              <span className="text-[9px] font-mono text-emerald-300 font-bold uppercase tracking-wider block">4. e-PUSKESMAS</span>
               <div className="p-1.5 bg-emerald-500/20 text-emerald-400 rounded-lg group-hover:scale-110 transition-transform">
                 <Zap className="w-4 h-4" />
               </div>
             </div>
             <div>
-              <p className="font-bold text-slate-100 text-xs truncate">Apotek Resep</p>
-              <p className="text-[10px] text-slate-300 mt-1">Pelayanan resep pasien</p>
+              <p className="font-bold text-slate-100 text-xs truncate">Ruang Farmasi & e-Puskesmas</p>
+              <p className="text-[10px] text-slate-300 mt-1">Akumulasi pengeluaran e-Puskesmas</p>
             </div>
             <div className="bg-emerald-500/10 text-emerald-300 font-bold text-[10px] px-2 py-0.5 rounded-full w-fit">
-              {prescriptions.length} Resep Rekom
+              {prescriptions.length} Dokumen Keluar
             </div>
             <div className="absolute right-2 bottom-2 text-white/70 text-[10px] font-bold group-hover:text-white transition-colors">&rarr;</div>
           </div>
@@ -333,11 +492,12 @@ export default function DashboardView({
           </div>
 
         </div>
+        )}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="stats-grid">
         <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-gudang">
           <div className="space-y-1">
-            <span className="text-xs text-slate-500 font-medium">Stok Gudang Utama</span>
+            <span className="text-xs text-slate-500 font-medium">{isCommercial ? 'Stok Gudang / Cadangan' : 'Stok Gudang Utama'}</span>
             <h2 className="text-2xl font-bold text-slate-800 font-display">
               {metrics.totalItemsInGudang.toLocaleString('id-ID')}
             </h2>
@@ -350,42 +510,74 @@ export default function DashboardView({
 
         <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek">
           <div className="space-y-1">
-            <span className="text-xs text-slate-500 font-medium">Stok Ruang Farmasi</span>
+            <span className="text-xs text-slate-500 font-medium">{isCommercial ? 'Stok Etalase Apotek' : 'Stok Ruang Farmasi'}</span>
             <h2 className="text-2xl font-bold text-slate-800 font-display">
               {metrics.totalItemsInApotek.toLocaleString('id-ID')}
             </h2>
-            <p className="text-xs text-slate-300">Sedia dilayani ke pasien</p>
+            <p className="text-xs text-slate-300">Sedia dilayani ke pelanggan</p>
           </div>
           <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
             <Zap className="w-6 h-6" />
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-unit">
-          <div className="space-y-1">
-            <span className="text-xs text-slate-500 font-medium">Stok di Unit & Pustu</span>
-            <h2 className="text-2xl font-bold text-slate-800 font-display">
-              {metrics.totalItemsInUnits.toLocaleString('id-ID')}
-            </h2>
-            <p className="text-xs text-slate-300">Cadangan di 9 sub-unit</p>
-          </div>
-          <div className="p-3 bg-violet-50 text-violet-600 rounded-xl">
-            <ClipboardList className="w-6 h-6" />
-          </div>
-        </div>
+        {isCommercial ? (
+          <>
+            <div onClick={() => onNavigateChange('kasir')} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between cursor-pointer hover:border-indigo-200 transition-colors" id="stat-pos-count">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Transaksi Penjualan Kasir</span>
+                <h2 className="text-2xl font-bold text-indigo-700 font-display">
+                  {metrics.totalPosSalesCount.toLocaleString('id-ID')} Nota
+                </h2>
+                <p className="text-xs text-slate-400">Penjualan langsung & tebus resep</p>
+              </div>
+              <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
+                <ShoppingCart className="w-6 h-6" />
+              </div>
+            </div>
 
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-pending">
-          <div className="space-y-1">
-            <span className="text-xs text-slate-500 font-medium">Menunggu Verifikasi APJ</span>
-            <h2 className="text-2xl font-bold text-amber-600 font-display">
-              {metrics.pendingAmpra}
-            </h2>
-            <p className="text-xs text-slate-300">Pengajuan Ampra Aktif</p>
-          </div>
-          <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
-            <Bell className="w-6 h-6 animate-pulse" />
-          </div>
-        </div>
+            <div onClick={() => onNavigateChange('reports')} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between cursor-pointer hover:border-emerald-200 transition-colors" id="stat-pos-revenue">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Total Omzet Penjualan</span>
+                <h2 className="text-xl font-bold text-emerald-700 font-display">
+                  Rp {metrics.totalPosRevenue.toLocaleString('id-ID')}
+                </h2>
+                <p className="text-xs text-slate-400">Sesuai margin harga per item</p>
+              </div>
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                <TrendingUp className="w-6 h-6" />
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-unit">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Stok di Unit & Pustu</span>
+                <h2 className="text-2xl font-bold text-slate-800 font-display">
+                  {metrics.totalItemsInUnits.toLocaleString('id-ID')}
+                </h2>
+                <p className="text-xs text-slate-300">Cadangan di 9 sub-unit</p>
+              </div>
+              <div className="p-3 bg-violet-50 text-violet-600 rounded-xl">
+                <ClipboardList className="w-6 h-6" />
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-pending">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Menunggu Verifikasi APJ</span>
+                <h2 className="text-2xl font-bold text-amber-600 font-display">
+                  {metrics.pendingAmpra}
+                </h2>
+                <p className="text-xs text-slate-300">Pengajuan Ampra Aktif</p>
+              </div>
+              <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
+                <Bell className="w-6 h-6 animate-pulse" />
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Main Content Layout */}
@@ -611,12 +803,29 @@ export default function DashboardView({
               </div>
             </div>
 
-            <button 
-              onClick={() => onNavigateChange('apotek')}
-              className="w-full py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition-all block text-center"
-            >
-              Buka Layanan Apotek &rarr;
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button 
+                onClick={() => onNavigateChange('apotek')}
+                className="w-full py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition-all block text-center"
+              >
+                {isCommercial ? 'Layanan Resep \u2192' : 'Resep & e-Puskesmas \u2192'}
+              </button>
+              {isCommercial ? (
+                <button 
+                  onClick={() => onNavigateChange('kasir')}
+                  className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5"
+                >
+                  <ShoppingCart className="w-3.5 h-3.5" /> Kasir & POS ({metrics.totalPosSalesCount})
+                </button>
+              ) : (
+                <button 
+                  onClick={() => onNavigateChange('satellites')}
+                  className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5"
+                >
+                  <Activity className="w-3.5 h-3.5" /> Pemakaian Unit ({usages.length})
+                </button>
+              )}
+            </div>
           </div>
 
         </div>

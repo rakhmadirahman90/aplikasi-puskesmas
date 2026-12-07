@@ -4,14 +4,15 @@
  */
 
 import React, { useState } from 'react';
-import { Medicine, Receipt, ReceiptItem, getDrugDefaultPrice } from '../types';
-import { Plus, Check, Trash2, ShieldCheck, ClipboardCheck, ArrowDownLeft, AlertCircle, Sparkles, Edit, X, Database } from 'lucide-react';
+import { Medicine, Receipt, ReceiptItem, FacilityMode, MarginProfileType, getDrugDefaultPrice } from '../types';
+import { Plus, Check, Trash2, ShieldCheck, ClipboardCheck, ArrowDownLeft, AlertCircle, Sparkles, Edit, X, Database, Tag, Percent } from 'lucide-react';
 
 interface PenerimaanGudangViewProps {
   medicines: Medicine[];
   receipts: Receipt[];
   activeRole: 'apj' | 'gudang' | 'farmasi' | 'unit' | 'admin';
   userName: string;
+  facilityMode?: FacilityMode;
   onAddReceipt: (receipt: Receipt) => void;
   onVerifyReceipt: (receiptId: string, apjName: string) => void;
   onDeleteReceipt?: (receiptId: string) => void;
@@ -21,11 +22,88 @@ interface PenerimaanGudangViewProps {
   onNavigateChange?: (view: string) => void;
 }
 
+const PRICE_BOOK_STORAGE_KEY = 'sifp_pos_custom_prices_v1';
+const ITEM_MARGINS_STORAGE_KEY = 'sifp_pos_item_margins_v1';
+
+const MARGIN_PROFILE_PRESETS: Array<{
+  id: MarginProfileType;
+  label: string;
+  shortLabel: string;
+  defaultPct: number;
+  desc: string;
+}> = [
+  { id: 'fast_moving', label: 'Fast Moving (Cepat Laku)', shortLabel: 'Fast Moving', defaultPct: 15, desc: 'Perputaran cepat, margin kompetitif (15%)' },
+  { id: 'slow_moving', label: 'Slow Moving (Jarang Keluar)', shortLabel: 'Slow Moving', defaultPct: 30, desc: 'Perputaran lambat, kompensasi stok (30%)' },
+  { id: 'generik', label: 'Obat Generik Murah', shortLabel: 'Generik Murah', defaultPct: 35, desc: 'HNA rendah (< Rp 2.000), margin % lebih tinggi (35%)' },
+  { id: 'paten', label: 'Obat Bermerk / Paten Mahal', shortLabel: 'Bermerk/Paten', defaultPct: 20, desc: 'HNA tinggi, margin proporsional (20%)' },
+  { id: 'alkes_bmhp', label: 'BMHP / Alkes', shortLabel: 'BMHP/Alkes', defaultPct: 25, desc: 'Bahan medis habis pakai & alat kesehatan (25%)' },
+  { id: 'custom', label: 'Margin Kustom Bebas', shortLabel: 'Kustom', defaultPct: 25, desc: 'Atur % margin atau harga jual bebas per item' }
+];
+
+function computeSellPriceFromMargin(cost: number, marginPct: number): number {
+  if (cost <= 0) return 0;
+  const raw = cost * (1 + Math.max(0, marginPct) / 100);
+  // Pembulatan ke atas kelipatan Rp 100 agar praktis untuk kembalian kasir
+  return Math.ceil(raw / 100) * 100;
+}
+
+function computeMarginFromSellPrice(cost: number, sellPrice: number): number {
+  if (cost <= 0 || sellPrice <= 0) return 0;
+  return Number((((sellPrice - cost) / cost) * 100).toFixed(1));
+}
+
+function getSuggestedMarginProfile(med?: Medicine, costPrice?: number): { profile: MarginProfileType; pct: number } {
+  if (!med) return { profile: 'fast_moving', pct: 20 };
+  if (med.itemKind === 'bmhp') return { profile: 'alkes_bmhp', pct: 25 };
+  const cost = costPrice || getDrugDefaultPrice(med.id);
+  if (med.type === 'generik' && cost <= 2500) {
+    return { profile: 'generik', pct: 35 };
+  }
+  if (med.type === 'paten' || cost >= 25000) {
+    return { profile: 'paten', pct: 20 };
+  }
+  return { profile: 'fast_moving', pct: 25 };
+}
+
+export function syncReceiptPricesToPriceBook(items: ReceiptItem[]) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const rawPrices = localStorage.getItem(PRICE_BOOK_STORAGE_KEY);
+    const priceMap: Record<string, number> = rawPrices ? JSON.parse(rawPrices) : {};
+    const rawMargins = localStorage.getItem(ITEM_MARGINS_STORAGE_KEY);
+    const marginMap: Record<string, { marginPct: number; marginProfile?: MarginProfileType; costPrice?: number; sellPrice?: number }> =
+      rawMargins ? JSON.parse(rawMargins) : {};
+
+    for (const item of items || []) {
+      const cost = Number(item.price || getDrugDefaultPrice(item.medicineId));
+      const sell = Number(
+        item.sellPrice ||
+          (item.marginPct != null ? computeSellPriceFromMargin(cost, item.marginPct) : 0)
+      );
+      if (sell > 0) {
+        priceMap[item.medicineId] = Math.round(sell);
+        marginMap[item.medicineId] = {
+          marginPct: item.marginPct ?? computeMarginFromSellPrice(cost, sell),
+          marginProfile: item.marginProfile || 'custom',
+          costPrice: cost,
+          sellPrice: Math.round(sell)
+        };
+      }
+    }
+    localStorage.setItem(PRICE_BOOK_STORAGE_KEY, JSON.stringify(priceMap));
+    localStorage.setItem(ITEM_MARGINS_STORAGE_KEY, JSON.stringify(marginMap));
+    window.dispatchEvent(new Event('sifp-pricebook-updated'));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export default function PenerimaanGudangView({
   medicines,
   receipts,
   activeRole,
   userName,
+  facilityMode = 'puskesmas',
   onAddReceipt,
   onVerifyReceipt,
   onDeleteReceipt,
@@ -34,6 +112,8 @@ export default function PenerimaanGudangView({
   onNotify,
   onNavigateChange,
 }: PenerimaanGudangViewProps) {
+  const isCommercialMode = facilityMode === 'apotek_komersil';
+
   // Helpers for notifications
   const showNotice = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
     if (onNotify) {
@@ -55,10 +135,14 @@ export default function PenerimaanGudangView({
 
   // Add Receipt Form State
   const [showForm, setShowForm] = useState(false);
-  const [sourceType, setSourceType] = useState<'Instalasi Farmasi Kota' | 'PBF'>('Instalasi Farmasi Kota');
-  const [documentType, setDocumentType] = useState<'BAP' | 'Faktur' | 'Surat Jalan'>('BAP');
+  const [sourceType, setSourceType] = useState<'Instalasi Farmasi Kota' | 'PBF'>(
+    isCommercialMode ? 'PBF' : 'Instalasi Farmasi Kota'
+  );
+  const [documentType, setDocumentType] = useState<'BAP' | 'Faktur' | 'Surat Jalan'>(
+    isCommercialMode ? 'Faktur' : 'BAP'
+  );
   const [documentNo, setDocumentNo] = useState('');
-  const [gudangOfficer, setGudangOfficer] = useState(userName || 'Petugas Gudang');
+  const [gudangOfficer, setGudangOfficer] = useState(userName || 'Petugas Farmasi');
   const [items, setItems] = useState<ReceiptItem[]>([]);
 
   // Item row form state
@@ -67,8 +151,13 @@ export default function PenerimaanGudangView({
   const [qty, setQty] = useState<number>(0);
   const [batchNo, setBatchNo] = useState('');
   const [expDate, setExpDate] = useState('');
-  const [fundSource, setFundSource] = useState<'DAK' | 'DAU' | 'Program' | 'JKN' | 'PBF'>('DAK');
+  const [fundSource, setFundSource] = useState<'DAK' | 'DAU' | 'Program' | 'JKN' | 'PBF'>(
+    isCommercialMode ? 'PBF' : 'DAK'
+  );
   const [priceInput, setPriceInput] = useState<number>(0);
+  const [marginProfileInput, setMarginProfileInput] = useState<MarginProfileType>('fast_moving');
+  const [marginPctInput, setMarginPctInput] = useState<number>(25);
+  const [sellPriceInput, setSellPriceInput] = useState<number>(0);
 
   // EDIT STATE FOR MODAL
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
@@ -89,6 +178,9 @@ export default function PenerimaanGudangView({
   const [editExpDate, setEditExpDate] = useState('');
   const [editFundSource, setEditFundSource] = useState<'DAK' | 'DAU' | 'Program' | 'JKN' | 'PBF'>('DAK');
   const [editPrice, setEditPrice] = useState<number>(0);
+  const [editMarginProfile, setEditMarginProfile] = useState<MarginProfileType>('fast_moving');
+  const [editMarginPct, setEditMarginPct] = useState<number>(25);
+  const [editSellPrice, setEditSellPrice] = useState<number>(0);
 
   const initiateEdit = (rcp: Receipt) => {
     setEditingReceipt(rcp);
@@ -112,6 +204,8 @@ export default function PenerimaanGudangView({
     }
 
     const priceToSet = editPrice > 0 ? editPrice : getDrugDefaultPrice(editSelectedMedId);
+    const marginToSet = Number.isFinite(editMarginPct) ? editMarginPct : 25;
+    const sellToSet = editSellPrice > 0 ? editSellPrice : computeSellPriceFromMargin(priceToSet, marginToSet);
 
     const newItem: ReceiptItem = {
       medicineId: editSelectedMedId,
@@ -120,7 +214,10 @@ export default function PenerimaanGudangView({
       expDate: editExpDate,
       source: editFundSource,
       condition: 'Baik',
-      price: priceToSet
+      price: priceToSet,
+      marginProfile: editMarginProfile,
+      marginPct: marginToSet,
+      sellPrice: sellToSet
     };
 
     setEditItems([...editItems, newItem]);
@@ -132,6 +229,7 @@ export default function PenerimaanGudangView({
     setEditBatchNo('');
     setEditExpDate('');
     setEditPrice(0);
+    setEditSellPrice(0);
   };
 
   const handleRemoveEditItem = (idx: number) => {
@@ -162,6 +260,7 @@ export default function PenerimaanGudangView({
       items: editItems
     };
 
+    syncReceiptPricesToPriceBook(editItems);
     onUpdateReceipt(editingReceipt.id, updatedRcp);
     setEditingReceipt(null);
   };
@@ -171,6 +270,52 @@ export default function PenerimaanGudangView({
     String(m?.type || '').toLowerCase().includes(mSearchTerm.toLowerCase()) || 
     String(m?.group || '').toLowerCase().includes(mSearchTerm.toLowerCase())
   );
+
+  const handleSelectMedicineForInput = (mId: string) => {
+    setSelectedMedId(mId);
+    if (!mId) {
+      setPriceInput(0);
+      setSellPriceInput(0);
+      return;
+    }
+    const medObj = medicines.find(x => x.id === mId);
+    const defaultCost = getDrugDefaultPrice(mId);
+    setPriceInput(defaultCost);
+    const suggested = getSuggestedMarginProfile(medObj, defaultCost);
+    setMarginProfileInput(suggested.profile);
+    setMarginPctInput(suggested.pct);
+    setSellPriceInput(computeSellPriceFromMargin(defaultCost, suggested.pct));
+  };
+
+  const handleCostChange = (newCost: number) => {
+    setPriceInput(newCost);
+    setSellPriceInput(computeSellPriceFromMargin(newCost, marginPctInput));
+  };
+
+  const handleProfileChange = (profile: MarginProfileType) => {
+    setMarginProfileInput(profile);
+    const preset = MARGIN_PROFILE_PRESETS.find(p => p.id === profile);
+    if (preset && profile !== 'custom') {
+      setMarginPctInput(preset.defaultPct);
+      const baseCost = priceInput || (selectedMedId ? getDrugDefaultPrice(selectedMedId) : 0);
+      setSellPriceInput(computeSellPriceFromMargin(baseCost, preset.defaultPct));
+    }
+  };
+
+  const handleMarginPctChange = (pct: number) => {
+    setMarginPctInput(pct);
+    const baseCost = priceInput || (selectedMedId ? getDrugDefaultPrice(selectedMedId) : 0);
+    setSellPriceInput(computeSellPriceFromMargin(baseCost, pct));
+  };
+
+  const handleSellPriceChange = (sell: number) => {
+    setSellPriceInput(sell);
+    setMarginProfileInput('custom');
+    const baseCost = priceInput || (selectedMedId ? getDrugDefaultPrice(selectedMedId) : 0);
+    if (baseCost > 0 && sell > 0) {
+      setMarginPctInput(computeMarginFromSellPrice(baseCost, sell));
+    }
+  };
 
   const handleAddItemRow = () => {
     if (!selectedMedId || qty <= 0 || !batchNo || !expDate) {
@@ -183,6 +328,10 @@ export default function PenerimaanGudangView({
       return;
     }
 
+    const finalCost = priceInput || getDrugDefaultPrice(selectedMedId);
+    const finalMarginPct = Number.isFinite(marginPctInput) ? marginPctInput : 25;
+    const finalSellPrice = sellPriceInput > 0 ? sellPriceInput : computeSellPriceFromMargin(finalCost, finalMarginPct);
+
     const newItem: ReceiptItem = {
       medicineId: selectedMedId,
       quantity: qty,
@@ -190,7 +339,10 @@ export default function PenerimaanGudangView({
       expDate: expDate,
       source: fundSource,
       condition: 'Baik',
-      price: priceInput || getDrugDefaultPrice(selectedMedId)
+      price: finalCost,
+      marginProfile: marginProfileInput,
+      marginPct: finalMarginPct,
+      sellPrice: finalSellPrice
     };
 
     setItems([...items, newItem]);
@@ -201,10 +353,55 @@ export default function PenerimaanGudangView({
     setBatchNo('');
     setExpDate('');
     setPriceInput(0);
+    setSellPriceInput(0);
   };
 
   const handleRemoveItemRow = (index: number) => {
     setItems(items.filter((_, idx) => idx !== index));
+  };
+
+  const updateStagedItemPricing = (idx: number, field: 'price' | 'marginPct' | 'sellPrice' | 'marginProfile', value: any) => {
+    setItems(prev => prev.map((it, i) => {
+      if (i !== idx) return it;
+      const currentCost = Number(it.price || getDrugDefaultPrice(it.medicineId));
+      if (field === 'marginProfile') {
+        const preset = MARGIN_PROFILE_PRESETS.find(p => p.id === value);
+        const pct = preset && value !== 'custom' ? preset.defaultPct : (it.marginPct ?? 25);
+        return {
+          ...it,
+          marginProfile: value,
+          marginPct: pct,
+          sellPrice: computeSellPriceFromMargin(currentCost, pct)
+        };
+      }
+      if (field === 'price') {
+        const nextCost = Math.max(0, Number(value) || 0);
+        const pct = it.marginPct ?? 25;
+        return {
+          ...it,
+          price: nextCost,
+          sellPrice: computeSellPriceFromMargin(nextCost, pct)
+        };
+      }
+      if (field === 'marginPct') {
+        const nextPct = Math.max(0, Number(value) || 0);
+        return {
+          ...it,
+          marginPct: nextPct,
+          sellPrice: computeSellPriceFromMargin(currentCost, nextPct)
+        };
+      }
+      if (field === 'sellPrice') {
+        const nextSell = Math.max(0, Number(value) || 0);
+        return {
+          ...it,
+          marginProfile: 'custom',
+          sellPrice: nextSell,
+          marginPct: computeMarginFromSellPrice(currentCost, nextSell)
+        };
+      }
+      return it;
+    }));
   };
 
   const handleSubmitReceipt = (e: React.FormEvent) => {
@@ -237,14 +434,24 @@ export default function PenerimaanGudangView({
       timestamp: new Date().toISOString(),
     };
 
+    syncReceiptPricesToPriceBook(items);
     onAddReceipt(newReceipt);
     
     // Reset state
     setShowForm(false);
     setDocumentNo('');
     setItems([]);
-    showNotice('success', 'Penerimaan berhasil diajukan oleh Petugas Gudang! Menunggu verifikasi Apoteker Penanggung Jawab (APJ) seutuhnya.');
+    showNotice(
+      'success',
+      'Penerimaan & penetapan harga jual per item berhasil disimpan! Harga jual otomatis disinkronkan ke Kasir & POS Apotek.'
+    );
   };
+
+  const canCreateReceipt =
+    activeRole === 'gudang' ||
+    activeRole === 'admin' ||
+    activeRole === 'apj' ||
+    (isCommercialMode && activeRole === 'farmasi');
 
   return (
     <div className="space-y-6" id="receipts-container">
@@ -254,44 +461,64 @@ export default function PenerimaanGudangView({
           <div className="bg-emerald-500 rounded p-1 text-white">
             <ClipboardCheck className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-emerald-800">Alur Ekosistem SIFP:</span>
-          <span className="min-w-0 flex-1 text-emerald-600 font-medium leading-relaxed break-words">Dashboard &rarr; <span className="font-bold underline decoration-emerald-300">Penerimaan Obat di Gudang Farmasi</span> &rarr;</span>
-          <button
-            onClick={() => onNavigateChange?.('ampra')}
-            className="w-full sm:w-auto max-w-full text-left text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg transition-colors flex items-center justify-center sm:justify-start gap-1 font-semibold leading-snug break-words"
-          >
-            Distribusi / Ampra Unit
-            <ArrowDownLeft className="w-3 h-3 rotate-[135deg]" />
-          </button>
+          <span className="font-semibold text-emerald-800">
+            {isCommercialMode ? 'Alur Apotek Komersil:' : 'Alur Ekosistem SIFP:'}
+          </span>
+          <span className="min-w-0 flex-1 text-emerald-600 font-medium leading-relaxed break-words">
+            Dashboard &rarr; <span className="font-bold underline decoration-emerald-300">Penerimaan & Penetapan Margin Harga Jual</span> &rarr;
+          </span>
+          {isCommercialMode ? (
+            <button
+              onClick={() => onNavigateChange?.('kasir')}
+              className="w-full sm:w-auto max-w-full text-left text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg transition-colors flex items-center justify-center sm:justify-start gap-1 font-semibold leading-snug break-words"
+            >
+              Penjualan (Kasir & POS Apotek)
+              <ArrowDownLeft className="w-3 h-3 rotate-[135deg]" />
+            </button>
+          ) : (
+            <button
+              onClick={() => onNavigateChange?.('ampra')}
+              className="w-full sm:w-auto max-w-full text-left text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg transition-colors flex items-center justify-center sm:justify-start gap-1 font-semibold leading-snug break-words"
+            >
+              Distribusi / Ampra Unit
+              <ArrowDownLeft className="w-3 h-3 rotate-[135deg]" />
+            </button>
+          )}
         </div>
         <div className="w-full sm:w-auto text-[10px] text-emerald-700 font-mono flex items-center gap-1 leading-relaxed">
-          <Database className="w-3 h-3" /> Data Tersinkronisasi Global
+          <Database className="w-3 h-3" /> Harga Jual & Margin Tersinkron ke Kasir
         </div>
       </div>
 
       {/* Header and Toggle Button */}
       <div className="flex flex-wrap justify-between items-center gap-4" id="receipts-header-bar">
         <div>
-          <h2 className="text-xl md:text-2xl font-bold text-slate-800 font-display">Penerimaan Sediaan Farmasi</h2>
-          <p className="text-xs text-slate-500">Pencatatan obat masuk Gudang Farmasi dari IFK atau PBF Rekanan</p>
+          <h2 className="text-xl md:text-2xl font-bold text-slate-800 font-display">
+            {isCommercialMode ? 'Penerimaan Faktur PBF & Penetapan Margin Jual' : 'Penerimaan Sediaan Farmasi & Margin Harga'}
+          </h2>
+          <p className="text-xs text-slate-500">
+            {isCommercialMode
+              ? 'Catat obat masuk dari PBF dan atur margin harga jual per item (Fast Moving, Slow Moving, Generik Murah, atau Obat Bermerk)'
+              : 'Pencatatan obat masuk Gudang Farmasi dari IFK/PBF beserta pengaturan margin harga jual per item'}
+          </p>
         </div>
         
-        {(activeRole === 'gudang' || activeRole === 'admin') && !showForm && (
+        {canCreateReceipt && !showForm && (
           <button
             onClick={() => setShowForm(true)}
             className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition duration-155 shadow-sm"
             id="register-receipt-btn"
           >
-            <Plus className="w-4 h-4" /> Catat Penerimaan Baru
+            <Plus className="w-4 h-4" /> Catat Penerimaan & Harga Jual
           </button>
         )}
       </div>
 
       {/* Role Alert warning */}
-      {activeRole !== 'gudang' && activeRole !== 'admin' && !showForm && (
+      {!canCreateReceipt && !showForm && (
         <div className="p-3 bg-blue-50 border border-blue-100 text-blue-700 text-xs rounded-xl flex items-center gap-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          <span>Pencatatan penerimaan baru dilakukan oleh Petugas Gudang Farmasi atau Administrator. Role Anda saat ini: **{activeRole.toUpperCase()}**.</span>
+          <span>Pencatatan penerimaan baru dilakukan oleh Petugas Gudang Farmasi, Apoteker, atau Administrator. Role Anda saat ini: **{activeRole.toUpperCase()}**.</span>
         </div>
       )}
 
@@ -300,7 +527,7 @@ export default function PenerimaanGudangView({
         <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden" id="receipt-add-card">
           <div className="bg-slate-50 p-5 border-b border-slate-100 flex items-center justify-between">
             <h3 className="font-semibold text-slate-800 font-display flex items-center gap-2 text-sm">
-              <Sparkles className="w-4 h-4 text-emerald-500" /> Form Penerimaan Sediaan Farmasi (Gudang)
+              <Sparkles className="w-4 h-4 text-emerald-500" /> Form Penerimaan Obat & Pengaturan Margin Harga Jual Per Item
             </h3>
             <button
               onClick={() => setShowForm(false)}
@@ -319,14 +546,14 @@ export default function PenerimaanGudangView({
                   onChange={(e) => {
                     const val = e.target.value as 'Instalasi Farmasi Kota' | 'PBF';
                     setSourceType(val);
-                    // Autofill doc type default
                     setDocumentType(val === 'Instalasi Farmasi Kota' ? 'BAP' : 'Faktur');
+                    if (val === 'PBF') setFundSource('PBF');
                   }}
                   className="w-full border border-slate-200 bg-slate-50 outline-none focus:ring-2 focus:ring-emerald-500 rounded px-2 py-1.5 text-xs text-slate-700"
                   id="source-type-select"
                 >
-                  <option value="Instalasi Farmasi Kota">Instalasi Farmasi Kota (IFK Parepare)</option>
                   <option value="PBF">PBF (Pedagang Besar Farmasi)</option>
+                  <option value="Instalasi Farmasi Kota">Instalasi Farmasi Kota (IFK Parepare)</option>
                 </select>
               </div>
 
@@ -345,7 +572,7 @@ export default function PenerimaanGudangView({
                     </>
                   ) : (
                     <>
-                      <option value="Faktur">Faktur Dagang</option>
+                      <option value="Faktur">Faktur Dagang PBF</option>
                       <option value="Surat Jalan">Surat Jalan / Delivery Order</option>
                     </>
                   )}
@@ -353,10 +580,10 @@ export default function PenerimaanGudangView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Nomor Dokumen (Fisik)</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Nomor Faktur / BAP (Fisik)</label>
                 <input
                   type="text"
-                  placeholder="Contoh: BAP/IFK/0626-081"
+                  placeholder={isCommercialMode ? 'Contoh: FKT-PBF/2026/0891' : 'Contoh: BAP/IFK/0626-081'}
                   value={documentNo}
                   onChange={(e) => setDocumentNo(e.target.value)}
                   className="w-full border border-slate-200 rounded px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-emerald-500 bg-white text-slate-700"
@@ -366,7 +593,7 @@ export default function PenerimaanGudangView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Petugas Penerima Gudang</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Petugas Penerima</label>
                 <input
                   type="text"
                   value={gudangOfficer}
@@ -378,17 +605,27 @@ export default function PenerimaanGudangView({
               </div>
             </div>
 
-            {/* Line items creator */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 space-y-4">
-              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Item Farmasi yang Masuk:</h4>
+            {/* Line items creator with Per-Item Margin & Selling Price */}
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 text-emerald-600" />
+                    Input Item Masuk & Penetapan Margin Harga Jual Per Item
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Setiap item dapat memiliki margin berbeda: Fast Moving vs Slow Moving, atau Obat Generik murah vs Obat Bermerk mahal.
+                  </p>
+                </div>
+              </div>
               
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end">
-                <div className="sm:col-span-1 md:col-span-2 text-left">
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Cari & Pilih Obat</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+                <div className="sm:col-span-2 lg:col-span-2 text-left">
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Cari & Pilih Obat / BMHP</label>
                   <div className="space-y-1">
                     <input
                       type="text"
-                      placeholder="🔍 Ketik nama obat..."
+                      placeholder="Ketik nama obat..."
                       value={mSearchTerm}
                       onChange={(e) => setMSearchTerm(e.target.value)}
                       className="w-full border border-slate-200 bg-white outline-none focus:ring-2 focus:ring-emerald-500 rounded px-2.5 py-1 text-xs text-slate-700 placeholder-slate-400"
@@ -396,49 +633,30 @@ export default function PenerimaanGudangView({
                     />
                     <select
                       value={selectedMedId}
-                      onChange={(e) => {
-                        const mId = e.target.value;
-                        setSelectedMedId(mId);
-                        if (mId) {
-                          setPriceInput(getDrugDefaultPrice(mId));
-                        } else {
-                          setPriceInput(0);
-                        }
-                      }}
+                      onChange={(e) => handleSelectMedicineForInput(e.target.value)}
                       className="w-full border border-slate-200 bg-white outline-none focus:ring-2 focus:ring-emerald-500 rounded px-2.5 py-1.5 text-xs text-slate-700 font-medium"
                       id="medicine-item-select"
                     >
                       <option value="">-- {filteredMedicines.length === 0 ? "Tidak ada sediaan cocok" : `Pilih Sediaan (${filteredMedicines.length} ditemukan)`} --</option>
                       {filteredMedicines.map((m) => (
-                        <option key={m.id} value={m.id}>{m.name} ({m.unit})</option>
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.unit}) • {m.type === 'paten' ? 'Bermerk/Paten' : 'Generik'}
+                        </option>
                       ))}
                     </select>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Jumlah (Pcs/Botol)</label>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Jumlah Masuk</label>
                   <input
                     type="number"
                     min="1"
                     value={qty || ''}
                     onChange={(e) => setQty(parseInt(e.target.value) || 0)}
-                    className="w-full border border-slate-200 rounded px-2.5 py-1 text-xs bg-white text-slate-700"
-                    placeholder="Contoh: 1000"
+                    className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs bg-white text-slate-700 font-semibold"
+                    placeholder="Contoh: 100"
                     id="medicine-qty-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Harga Masuk / Unit (Rp)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={priceInput || ''}
-                    onChange={(e) => setPriceInput(parseInt(e.target.value) || 0)}
-                    className="w-full border border-slate-200 rounded px-2.5 py-1 text-xs bg-white text-emerald-700 font-bold"
-                    placeholder="Rp 0"
-                    id="medicine-price-input"
                   />
                 </div>
 
@@ -448,36 +666,138 @@ export default function PenerimaanGudangView({
                     type="text"
                     value={batchNo}
                     onChange={(e) => setBatchNo(e.target.value.toUpperCase())}
-                    className="w-full border border-slate-200 rounded px-2.5 py-1 text-xs bg-white text-slate-700 font-mono"
+                    className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs bg-white text-slate-700 font-mono"
                     placeholder="B-PCT99"
                     id="medicine-batch-input"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-[slate-500] mb-1 uppercase">Masa Kadaluarsa</label>
+                <div className="sm:col-span-2 lg:col-span-2">
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Masa Kadaluarsa (ED)</label>
                   <input
                     type="date"
                     value={expDate}
                     onChange={(e) => setExpDate(e.target.value)}
-                    className="w-full border border-slate-200 rounded px-2.5 py-1 text-xs bg-white text-slate-700"
+                    className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs bg-white text-slate-700"
                     id="medicine-exp-input"
                   />
                 </div>
               </div>
 
-              <div className="flex flex-wrap justify-between items-center pt-2 gap-2">
+              {/* Per-Item Pricing & Margin Configuration Box */}
+              <div className="bg-white p-3.5 rounded-xl border border-emerald-200/80 shadow-2xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
+                    <Percent className="w-3.5 h-3.5 text-emerald-600" />
+                    Kalkulator Harga Jual & Margin Per Item
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MARGIN_PROFILE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleProfileChange(preset.id)}
+                        title={preset.desc}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
+                          marginProfileInput === preset.id
+                            ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-emerald-50 hover:text-emerald-800'
+                        }`}
+                      >
+                        {preset.shortLabel} {preset.id !== 'custom' ? `(${preset.defaultPct}%)` : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">
+                      1. Harga Modal / HNA Satuan (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={priceInput || ''}
+                      onChange={(e) => handleCostChange(parseInt(e.target.value) || 0)}
+                      className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs bg-slate-50 focus:bg-white text-slate-800 font-mono font-bold tabular-nums"
+                      placeholder="Rp 0"
+                      id="medicine-price-input"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">
+                      2. Margin Keuntungan Item (%)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="500"
+                        value={marginPctInput}
+                        onChange={(e) => handleMarginPctChange(parseFloat(e.target.value) || 0)}
+                        className="w-full border border-emerald-300 rounded-lg px-3 py-1.5 pr-8 text-xs bg-white text-emerald-800 font-mono font-bold tabular-nums"
+                        placeholder="25"
+                        id="medicine-margin-input"
+                      />
+                      <span className="absolute right-2.5 top-1.5 text-xs font-bold text-emerald-600">%</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-emerald-800 mb-1 uppercase">
+                      3. Harga Jual Satuan (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={sellPriceInput || ''}
+                      onChange={(e) => handleSellPriceChange(parseInt(e.target.value) || 0)}
+                      className="w-full border-2 border-emerald-500 rounded-lg px-3 py-1.5 text-xs bg-emerald-50/50 focus:bg-white text-emerald-900 font-mono font-black tabular-nums"
+                      placeholder="Otomatis dari margin"
+                      id="medicine-sell-price-input"
+                    />
+                  </div>
+                </div>
+
+                {priceInput > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200/80">
+                    <span>
+                      Estimasi Laba Kotor per Satuan:{' '}
+                      <b className="text-emerald-700 font-mono">
+                        +Rp {Math.max(0, (sellPriceInput || computeSellPriceFromMargin(priceInput, marginPctInput)) - priceInput).toLocaleString('id-ID')}
+                      </b>
+                    </span>
+                    {qty > 0 && (
+                      <span>
+                        Total Nilai Masuk ({qty} item):{' '}
+                        <b className="text-slate-800 font-mono">
+                          Rp {(priceInput * qty).toLocaleString('id-ID')}
+                        </b>{' '}
+                        &rarr; Potensi Nilai Jual:{' '}
+                        <b className="text-emerald-800 font-mono">
+                          Rp {((sellPriceInput || computeSellPriceFromMargin(priceInput, marginPctInput)) * qty).toLocaleString('id-ID')}
+                        </b>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap justify-between items-center pt-1 gap-2">
                 <div>
-                  <label className="inline-block text-xs font-semibold text-slate-600 mr-2">Sumber Anggaran / Dana:</label>
+                  <label className="inline-block text-xs font-semibold text-slate-600 mr-2">Sumber Dana / Pembelian:</label>
                   <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" id="funds-radio-group">
-                    {(['DAK', 'DAU', 'Program', 'JKN'] as const).map((src) => (
+                    {(isCommercialMode ? (['PBF', 'JKN', 'DAK', 'DAU'] as const) : (['DAK', 'DAU', 'Program', 'JKN', 'PBF'] as const)).map((src) => (
                       <button
                         key={src}
                         type="button"
                         onClick={() => setFundSource(src)}
                         className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${fundSource === src ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
                       >
-                        {src}
+                        {src === 'PBF' ? 'Mandiri / PBF' : src}
                       </button>
                     ))}
                   </div>
@@ -486,42 +806,87 @@ export default function PenerimaanGudangView({
                 <button
                   type="button"
                   onClick={handleAddItemRow}
-                  className="px-4 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-medium text-xs rounded-lg flex items-center gap-1 transition"
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs rounded-xl flex items-center gap-1.5 transition shadow-xs"
                   id="add-item-row-btn"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Tambahkan Obat
+                  <Plus className="w-3.5 h-3.5" /> Tambahkan ke Daftar Penerimaan
                 </button>
               </div>
 
-              {/* Added table preview */}
+              {/* Added table preview with inline editable margin & sellPrice per row */}
               {items.length > 0 && (
-                <div className="border border-slate-250 rounded-xl bg-white overflow-x-auto" id="added-items-preview">
-                  <table className="w-full text-left border-collapse min-w-[600px] md:min-w-0">
+                <div className="border border-slate-200 rounded-xl bg-white overflow-x-auto" id="added-items-preview">
+                  <table className="w-full text-left border-collapse min-w-[780px]">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-100 text-[10px] uppercase font-bold text-slate-500">
-                        <th className="p-3">Obat</th>
-                        <th className="p-3">Jumlah</th>
-                        <th className="p-3">Harga Masuk</th>
-                        <th className="p-3">No. Batch</th>
-                        <th className="p-3">Tanggal Exp</th>
-                        <th className="p-3">Anggaran</th>
+                        <th className="p-3">Obat / BMHP</th>
+                        <th className="p-3">Qty & Batch</th>
+                        <th className="p-3">Kategori Margin</th>
+                        <th className="p-3 text-right">HNA / Modal (Rp)</th>
+                        <th className="p-3 text-right">Margin (%)</th>
+                        <th className="p-3 text-right">Harga Jual (Rp)</th>
                         <th className="p-3 text-center">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
                       {items.map((item, idx) => {
                         const med = medicines.find(m => m.id === item.medicineId);
+                        const cost = item.price || getDrugDefaultPrice(item.medicineId);
+                        const pct = item.marginPct ?? 25;
+                        const sell = item.sellPrice || computeSellPriceFromMargin(cost, pct);
                         return (
                           <tr key={idx} className="hover:bg-slate-50">
-                            <td className="p-3 font-semibold text-slate-800">{med ? med.name : 'Unknown'}</td>
-                            <td className="p-3 font-medium">{item.quantity} {med?.unit}</td>
-                            <td className="p-3 text-emerald-700 font-bold">Rp {(item.price || 0).toLocaleString('id-ID')}</td>
-                            <td className="p-3 font-mono text-slate-600">{item.batchNo}</td>
-                            <td className="p-3 text-slate-600">{item.expDate}</td>
                             <td className="p-3">
-                              <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-bold">
-                                {item.source}
-                              </span>
+                              <div className="font-semibold text-slate-800">{med ? med.name : 'Unknown'}</div>
+                              <div className="text-[10px] text-slate-500">
+                                {med?.type === 'paten' ? 'Obat Bermerk/Paten' : 'Obat Generik'} • Sumber: <b>{item.source}</b>
+                              </div>
+                            </td>
+                            <td className="p-3">
+                              <div className="font-bold text-slate-800">{item.quantity} {med?.unit}</div>
+                              <div className="text-[10px] font-mono text-slate-500">{item.batchNo} • ED: {item.expDate}</div>
+                            </td>
+                            <td className="p-3">
+                              <select
+                                value={item.marginProfile || 'custom'}
+                                onChange={(e) => updateStagedItemPricing(idx, 'marginProfile', e.target.value as MarginProfileType)}
+                                className="border border-slate-200 rounded-lg px-2 py-1 text-[11px] bg-slate-50 font-semibold text-slate-700"
+                              >
+                                {MARGIN_PROFILE_PRESETS.map(p => (
+                                  <option key={p.id} value={p.id}>{p.shortLabel}</option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="p-3 text-right">
+                              <input
+                                type="number"
+                                min="0"
+                                value={cost}
+                                onChange={(e) => updateStagedItemPricing(idx, 'price', e.target.value)}
+                                className="w-24 border border-slate-200 rounded-lg px-2 py-1 text-right font-mono font-semibold text-slate-700"
+                              />
+                            </td>
+                            <td className="p-3 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  value={pct}
+                                  onChange={(e) => updateStagedItemPricing(idx, 'marginPct', e.target.value)}
+                                  className="w-16 border border-emerald-200 rounded-lg px-2 py-1 text-right font-mono font-bold text-emerald-700"
+                                />
+                                <span className="text-[11px] font-bold text-emerald-600">%</span>
+                              </div>
+                            </td>
+                            <td className="p-3 text-right">
+                              <input
+                                type="number"
+                                min="0"
+                                value={sell}
+                                onChange={(e) => updateStagedItemPricing(idx, 'sellPrice', e.target.value)}
+                                className="w-28 border-2 border-emerald-400 bg-emerald-50/40 rounded-lg px-2 py-1 text-right font-mono font-black text-emerald-900"
+                              />
                             </td>
                             <td className="p-3 text-center">
                               <button
@@ -554,7 +919,7 @@ export default function PenerimaanGudangView({
                 className="w-full sm:w-auto px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5"
                 id="submit-receipt-btn"
               >
-                <ClipboardCheck className="w-4 h-4 shrink-0" /> Tanda Tangani & Ajukan ke APJ
+                <ClipboardCheck className="w-4 h-4 shrink-0" /> Simpan Penerimaan & Terapkan Harga Jual
               </button>
             </div>
           </form>
@@ -564,7 +929,9 @@ export default function PenerimaanGudangView({
       {/* Receipts list */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden" id="receipts-list-card">
         <div className="p-5 border-b border-slate-100">
-          <h3 className="font-semibold text-slate-800 font-display text-sm">Riwayat Dokumen Penerimaan Obat di Gudang Farmasi</h3>
+          <h3 className="font-semibold text-slate-800 font-display text-sm">
+            Riwayat Dokumen Penerimaan & Penetapan Harga Jual Obat
+          </h3>
         </div>
 
         {receipts.length === 0 ? (
@@ -607,18 +974,21 @@ export default function PenerimaanGudangView({
                     </div>
 
                     <div className="mt-2.5">
-                      <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400 mb-1.5">Item Rincian</p>
+                      <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400 mb-1.5">Item Rincian & Margin Jual</p>
                       <div className="space-y-1.5">
                         {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
                           const medNode = medicines.find(m => m.id === line.medicineId);
+                          const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
+                          const pct = line.marginPct ?? 25;
+                          const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
                           return (
                             <div key={lIdx} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2">
                               <p className="font-semibold text-[11px] text-slate-800 break-words">{medNode ? medNode.name : 'Unknown'}</p>
                               <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] text-slate-500">
                                 <span>Qty: <b className="text-slate-700">{line.quantity} pcs</b></span>
                                 <span className="text-right">Batch: <b className="font-mono text-slate-600">{line.batchNo}</b></span>
-                                <span>Harga: <b className="text-emerald-700">Rp {(line.price ?? getDrugDefaultPrice(line.medicineId)).toLocaleString('id-ID')}</b></span>
-                                <span className="text-right">Exp: <b className="text-rose-600">{line.expDate}</b></span>
+                                <span>HNA: <b className="text-slate-700">Rp {cost.toLocaleString('id-ID')}</b></span>
+                                <span className="text-right">Jual ({pct}%): <b className="text-emerald-700">Rp {sell.toLocaleString('id-ID')}</b></span>
                               </div>
                             </div>
                           );
@@ -635,8 +1005,9 @@ export default function PenerimaanGudangView({
                       {!rcp.verifiedByAPJ && (activeRole === 'apj' || activeRole === 'admin') && (
                         <button onClick={() => {
                           const apjName = userName || 'Ami Rahmawati, S.Farm, Apt';
+                          syncReceiptPricesToPriceBook(rcp.items || []);
                           onVerifyReceipt(rcp.id, apjName);
-                          showNotice('success', `Dokumen ${rcp.documentNo} Berhasil Diverifikasi oleh Apoteker Penanggung Jawab! Stok gudang telah terupdate secara otomatis.`);
+                          showNotice('success', `Dokumen ${rcp.documentNo} Berhasil Diverifikasi oleh Apoteker Penanggung Jawab! Stok & Harga Jual telah terupdate secara otomatis.`);
                         }} className="min-h-8 flex-1 sm:flex-none px-2.5 py-1.5 bg-blue-600 text-white font-bold text-[10px] rounded-lg flex items-center justify-center gap-1">
                           <Check className="w-3 h-3" /> Verifikasi APJ
                         </button>
@@ -708,8 +1079,9 @@ export default function PenerimaanGudangView({
                               <button
                                 onClick={() => {
                                   const apjName = userName || 'Ami Rahmawati, S.Farm, Apt';
+                                  syncReceiptPricesToPriceBook(rcp.items || []);
                                   onVerifyReceipt(rcp.id, apjName);
-                                  showNotice('success', `Dokumen ${rcp.documentNo} Berhasil Diverifikasi oleh Apoteker Penanggung Jawab! Stok gudang telah terupdate secara otomatis.`);
+                                  showNotice('success', `Dokumen ${rcp.documentNo} Berhasil Diverifikasi oleh Apoteker Penanggung Jawab! Stok & Harga Jual telah terupdate secara otomatis.`);
                                 }}
                                 className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg transition-all flex items-center gap-1 mx-auto shadow-xs"
                                 id={`verify-btn-${rcp.id}`}
@@ -753,19 +1125,35 @@ export default function PenerimaanGudangView({
                       <tr className="bg-slate-50/40">
                         <td colSpan={8} className="p-4 border-b border-slate-100">
                           <div className="px-4 py-2 border-l-2 border-slate-200">
-                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">Item Rincian Penerimaan:</p>
+                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">Item Rincian Penerimaan & Margin Harga Jual:</p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                               {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
                                 const medNode = medicines.find(m => m.id === line.medicineId);
+                                const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
+                                const pct = line.marginPct ?? 25;
+                                const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
+                                const profileLabel = MARGIN_PROFILE_PRESETS.find(p => p.id === line.marginProfile)?.shortLabel;
                                 return (
                                   <div key={lIdx} className="bg-white p-2.5 rounded-lg border border-slate-150 shadow-2xs space-y-1">
-                                    <p className="font-bold text-slate-800 text-xs">{medNode ? medNode.name : 'Unknown'}</p>
+                                    <div className="flex items-start justify-between gap-1">
+                                      <p className="font-bold text-slate-800 text-xs">{medNode ? medNode.name : 'Unknown'}</p>
+                                      {profileLabel && (
+                                        <span className="shrink-0 bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded text-[9px] font-bold">
+                                          {profileLabel}
+                                        </span>
+                                      )}
+                                    </div>
                                     <div className="flex justify-between items-center text-[11px] text-slate-500">
                                       <span>Qty: <span className="font-bold text-slate-700">{line.quantity} pcs</span></span>
                                       <span>Batch: <span className="font-mono text-slate-600">{line.batchNo}</span></span>
                                     </div>
                                     <div className="flex justify-between items-center text-[11px] text-slate-500">
-                                      <span>Harga Masuk: <span className="font-bold text-emerald-700">Rp {(line.price ?? getDrugDefaultPrice(line.medicineId)).toLocaleString('id-ID')}</span></span>
+                                      <span>HNA Masuk: <span className="font-bold text-slate-700">Rp {cost.toLocaleString('id-ID')}</span></span>
+                                      <span>Margin: <span className="font-bold text-emerald-700">{pct}%</span></span>
+                                    </div>
+                                    <div className="flex justify-between items-center text-[11px] bg-emerald-50/70 px-2 py-1 rounded border border-emerald-100">
+                                      <span className="text-emerald-800 font-semibold">Harga Jual:</span>
+                                      <span className="font-black text-emerald-800 font-mono">Rp {sell.toLocaleString('id-ID')}</span>
                                     </div>
                                     <div className="flex justify-between items-center text-[10px] text-slate-400">
                                       <span>Exp: <span className="text-rose-600">{line.expDate}</span></span>
@@ -905,30 +1293,70 @@ export default function PenerimaanGudangView({
                     Belum ada obat dalam rincian ini. Silakan pilih dan masukkan obat.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto bg-white rounded-lg border border-slate-200 shadow-2xs max-h-48 scrollbar-thin">
+                  <div className="overflow-x-auto bg-white rounded-lg border border-slate-200 shadow-2xs max-h-56 scrollbar-thin">
                     <table className="w-full text-left text-xs" id="table-edit-items-receipt">
                       <thead className="bg-slate-100 text-[10px] font-bold text-slate-500 uppercase border-b border-slate-200">
                         <tr>
                           <th className="p-2 pl-3">Obat</th>
-                          <th className="p-2">Batch</th>
-                          <th className="p-2 text-rose-600">Kadaluarsa</th>
+                          <th className="p-2">Batch & ED</th>
                           <th className="p-2">Sumber</th>
                           <th className="p-2 text-right">Jumlah</th>
-                          <th className="p-2 text-right">Harga Satuan</th>
+                          <th className="p-2 text-right">HNA Satuan</th>
+                          <th className="p-2 text-right">Margin (%)</th>
+                          <th className="p-2 text-right">Harga Jual</th>
                           <th className="p-2 text-center w-12">Aksi</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {editItems.map((it, idx) => {
                           const originalMed = medicines.find(m => m.id === it.medicineId);
+                          const cost = it.price ?? getDrugDefaultPrice(it.medicineId);
+                          const pct = it.marginPct ?? 25;
+                          const sell = it.sellPrice ?? computeSellPriceFromMargin(cost, pct);
                           return (
                             <tr key={idx} className="hover:bg-slate-50">
                               <td className="p-2 pl-3 font-medium text-slate-800">{originalMed ? originalMed.name : 'Unknown'}</td>
-                              <td className="p-2 font-mono text-slate-600">{it.batchNo}</td>
-                              <td className="p-2 text-rose-600 font-medium">{it.expDate}</td>
+                              <td className="p-2">
+                                <div className="font-mono text-slate-600">{it.batchNo}</div>
+                                <div className="text-[10px] text-rose-600">{it.expDate}</div>
+                              </td>
                               <td className="p-2"><span className="px-1.5 py-0.5 rounded font-bold text-[9px] bg-slate-100 text-slate-600">{it.source}</span></td>
                               <td className="p-2 text-right font-bold text-slate-700">{it.quantity} pcs</td>
-                              <td className="p-2 text-right font-bold text-emerald-700">Rp {(it.price ?? getDrugDefaultPrice(it.medicineId)).toLocaleString('id-ID')}</td>
+                              <td className="p-2 text-right font-mono text-slate-700">Rp {cost.toLocaleString('id-ID')}</td>
+                              <td className="p-2 text-right">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  value={pct}
+                                  onChange={(e) => {
+                                    const nextPct = Math.max(0, Number(e.target.value) || 0);
+                                    setEditItems(prev => prev.map((x, i) => i === idx ? {
+                                      ...x,
+                                      marginPct: nextPct,
+                                      sellPrice: computeSellPriceFromMargin(cost, nextPct)
+                                    } : x));
+                                  }}
+                                  className="w-16 border border-emerald-200 rounded px-1.5 py-0.5 text-right font-mono font-bold text-emerald-700"
+                                />
+                              </td>
+                              <td className="p-2 text-right">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={sell}
+                                  onChange={(e) => {
+                                    const nextSell = Math.max(0, Number(e.target.value) || 0);
+                                    setEditItems(prev => prev.map((x, i) => i === idx ? {
+                                      ...x,
+                                      marginProfile: 'custom',
+                                      sellPrice: nextSell,
+                                      marginPct: computeMarginFromSellPrice(cost, nextSell)
+                                    } : x));
+                                  }}
+                                  className="w-24 border border-emerald-400 bg-emerald-50/40 rounded px-1.5 py-0.5 text-right font-mono font-bold text-emerald-800"
+                                />
+                              </td>
                               <td className="p-2 text-center">
                                 <button
                                   type="button"
@@ -961,9 +1389,15 @@ export default function PenerimaanGudangView({
                     <select
                       value={editSelectedMedId}
                       onChange={(e) => {
-                        setEditSelectedMedId(e.target.value);
-                        const standardPrice = getDrugDefaultPrice(e.target.value);
+                        const mId = e.target.value;
+                        setEditSelectedMedId(mId);
+                        const medObj = medicines.find(x => x.id === mId);
+                        const standardPrice = getDrugDefaultPrice(mId);
+                        const sug = getSuggestedMarginProfile(medObj, standardPrice);
                         setEditPrice(standardPrice);
+                        setEditMarginProfile(sug.profile);
+                        setEditMarginPct(sug.pct);
+                        setEditSellPrice(computeSellPriceFromMargin(standardPrice, sug.pct));
                       }}
                       className="w-full text-xs p-1.5 mt-1 bg-white rounded-md border border-slate-200"
                     >
@@ -1005,11 +1439,11 @@ export default function PenerimaanGudangView({
                       onChange={(e) => setEditFundSource(e.target.value as any)}
                       className="w-full text-xs p-1.5 bg-white rounded-md border border-slate-200"
                     >
+                      <option value="PBF">PBF / Mandiri</option>
                       <option value="DAK">DAK</option>
                       <option value="DAU">DAU</option>
                       <option value="Program">Program</option>
                       <option value="JKN">JKN</option>
-                      <option value="PBF">PBF</option>
                     </select>
                   </div>
 
@@ -1034,19 +1468,52 @@ export default function PenerimaanGudangView({
                     </button>
                   </div>
 
-                  {/* Pricing field */}
-                  <div className="md:col-span-12 mt-2 bg-emerald-55/60 p-2 rounded-md border border-emerald-100 flex flex-wrap items-center gap-4">
-                    <label className="text-[10px] font-bold text-emerald-800 uppercase shrink-0">Atur Harga Masuk Khusus:</label>
-                    <div className="flex items-center gap-1">
-                      <span className="text-xs text-slate-500">Rp</span>
+                  {/* Pricing & per-item margin fields */}
+                  <div className="md:col-span-12 mt-2 bg-emerald-50/70 p-2.5 rounded-lg border border-emerald-200 flex flex-wrap items-center gap-3">
+                    <span className="text-[10px] font-bold text-emerald-900 uppercase shrink-0">HNA & Margin Item:</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-600">HNA Rp</span>
                       <input
                         type="number"
                         value={editPrice === 0 ? '' : editPrice}
-                        onChange={(e) => setEditPrice(Number(e.target.value))}
-                        placeholder="Harga masuk"
-                        className="text-xs p-1 w-32 bg-white rounded-md border border-slate-200 font-bold text-emerald-700"
+                        onChange={(e) => {
+                          const c = Number(e.target.value) || 0;
+                          setEditPrice(c);
+                          setEditSellPrice(computeSellPriceFromMargin(c, editMarginPct));
+                        }}
+                        placeholder="HNA"
+                        className="text-xs p-1 w-28 bg-white rounded-md border border-slate-200 font-bold text-slate-800 font-mono"
                       />
-                      <span className="text-[10px] text-slate-400">(Biarkan kosong untuk menggunakan harga acuan obat)</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-600">Margin</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={editMarginPct}
+                        onChange={(e) => {
+                          const p = Number(e.target.value) || 0;
+                          setEditMarginPct(p);
+                          setEditSellPrice(computeSellPriceFromMargin(editPrice || getDrugDefaultPrice(editSelectedMedId), p));
+                        }}
+                        className="text-xs p-1 w-16 bg-white rounded-md border border-emerald-300 font-bold text-emerald-700 font-mono text-right"
+                      />
+                      <span className="text-xs font-bold text-emerald-700">%</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-emerald-800">Harga Jual Rp</span>
+                      <input
+                        type="number"
+                        value={editSellPrice === 0 ? '' : editSellPrice}
+                        onChange={(e) => {
+                          const s = Number(e.target.value) || 0;
+                          setEditSellPrice(s);
+                          const c = editPrice || getDrugDefaultPrice(editSelectedMedId);
+                          if (c > 0 && s > 0) setEditMarginPct(computeMarginFromSellPrice(c, s));
+                        }}
+                        placeholder="Harga Jual"
+                        className="text-xs p-1 w-28 bg-white rounded-md border-2 border-emerald-500 font-black text-emerald-900 font-mono"
+                      />
                     </div>
                   </div>
                 </div>

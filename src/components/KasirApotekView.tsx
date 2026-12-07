@@ -50,6 +50,7 @@ interface KasirApotekViewProps {
 
 const PRICE_BOOK_STORAGE_KEY = 'sifp_pos_custom_prices_v1';
 const MARGIN_STORAGE_KEY = 'sifp_pos_default_margin_pct_v1';
+const ITEM_MARGINS_STORAGE_KEY = 'sifp_pos_item_margins_v1';
 
 export default function KasirApotekView({
   medicines,
@@ -91,6 +92,33 @@ export default function KasirApotekView({
     }
   });
 
+  // Custom per-item margin % and profile synced with Penerimaan
+  const [itemMargins, setItemMargins] = useState<
+    Record<string, { marginPct: number; marginProfile?: string; costPrice?: number; sellPrice?: number }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(ITEM_MARGINS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    const reloadPriceBook = () => {
+      try {
+        const rawPrices = localStorage.getItem(PRICE_BOOK_STORAGE_KEY);
+        if (rawPrices) setCustomSellPrices(JSON.parse(rawPrices));
+        const rawMargins = localStorage.getItem(ITEM_MARGINS_STORAGE_KEY);
+        if (rawMargins) setItemMargins(JSON.parse(rawMargins));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('sifp-pricebook-updated', reloadPriceBook);
+    return () => window.removeEventListener('sifp-pricebook-updated', reloadPriceBook);
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(MARGIN_STORAGE_KEY, String(defaultMarginPct));
@@ -99,19 +127,59 @@ export default function KasirApotekView({
     }
   }, [defaultMarginPct]);
 
-  const saveCustomSellPrice = (medicineId: string, price: number) => {
+  const saveCustomSellPrice = (medicineId: string, price: number, costBasis?: number, profileOverride?: string) => {
     const next = { ...customSellPrices };
-    if (price > 0) next[medicineId] = Math.round(price);
-    else delete next[medicineId];
+    const nextMargins = { ...itemMargins };
+    const cost = costBasis ?? getCostPrice(medicineId);
+
+    if (price > 0) {
+      const rounded = Math.round(price);
+      next[medicineId] = rounded;
+      const calcPct = cost > 0 ? Number((((rounded - cost) / cost) * 100).toFixed(1)) : defaultMarginPct;
+      nextMargins[medicineId] = {
+        marginPct: calcPct,
+        marginProfile: profileOverride || nextMargins[medicineId]?.marginProfile || 'custom',
+        costPrice: cost,
+        sellPrice: rounded
+      };
+    } else {
+      delete next[medicineId];
+      delete nextMargins[medicineId];
+    }
     setCustomSellPrices(next);
+    setItemMargins(nextMargins);
     try {
       localStorage.setItem(PRICE_BOOK_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(ITEM_MARGINS_STORAGE_KEY, JSON.stringify(nextMargins));
     } catch {
       // ignore
     }
   };
 
-  // Resolve HNA / Cost Price from live batch -> verified receipt -> default catalog price
+  const saveCustomItemMarginPct = (medicineId: string, pct: number, profileOverride?: string) => {
+    const cost = getCostPrice(medicineId);
+    const sell = Math.ceil((cost * (1 + Math.max(0, pct) / 100)) / 100) * 100;
+    const next = { ...customSellPrices, [medicineId]: sell };
+    const nextMargins = {
+      ...itemMargins,
+      [medicineId]: {
+        marginPct: pct,
+        marginProfile: profileOverride || itemMargins[medicineId]?.marginProfile || 'custom',
+        costPrice: cost,
+        sellPrice: sell
+      }
+    };
+    setCustomSellPrices(next);
+    setItemMargins(nextMargins);
+    try {
+      localStorage.setItem(PRICE_BOOK_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(ITEM_MARGINS_STORAGE_KEY, JSON.stringify(nextMargins));
+    } catch {
+      // ignore
+    }
+  };
+
+  // Resolve HNA / Cost Price from live batch -> receipt -> default catalog price
   const getCostPrice = (medId: string): number => {
     const unitBatches = stocks[selectedUnitId]?.[medId]?.batches || [];
     for (const b of unitBatches) {
@@ -122,7 +190,6 @@ export default function KasirApotekView({
       if (b.price && b.price > 0) return Number(b.price);
     }
     for (const r of receipts) {
-      if (!r.verifiedByAPJ) continue;
       for (const item of r.items || []) {
         if (item.medicineId === medId && item.price && item.price > 0) {
           return Number(item.price);
@@ -136,8 +203,20 @@ export default function KasirApotekView({
     if (customSellPrices[medId] && customSellPrices[medId] > 0) {
       return customSellPrices[medId];
     }
+    // Check if latest receipt has per-item sellPrice or marginPct
+    for (const r of receipts) {
+      for (const item of r.items || []) {
+        if (item.medicineId === medId) {
+          if (item.sellPrice && item.sellPrice > 0) return Number(item.sellPrice);
+          if (item.marginPct != null && item.price && item.price > 0) {
+            return Math.ceil((Number(item.price) * (1 + Number(item.marginPct) / 100)) / 100) * 100;
+          }
+        }
+      }
+    }
     const cost = getCostPrice(medId);
-    const rawSell = cost * (1 + defaultMarginPct / 100);
+    const itemPct = itemMargins[medId]?.marginPct ?? defaultMarginPct;
+    const rawSell = cost * (1 + itemPct / 100);
     return Math.ceil(rawSell / 100) * 100; // Round up to nearest Rp 100
   };
 
@@ -1256,15 +1335,15 @@ export default function KasirApotekView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Daftar Harga Jual Apotek (Price Book) & Margin Standar
+                Daftar Harga Jual Apotek (Price Book) & Margin Per Item
               </h3>
               <p className="text-xs text-slate-500">
-                Sesuaikan persentase margin standar atau tetapkan harga jual tetap per obat/BMHP untuk kasir apotek.
+                Atur margin berbeda per item obat (Fast Moving 15%, Slow Moving 30%, Generik Murah 35%, Obat Bermerk 20%, atau Kustom). Otomatis tersinkronisasi dengan menu Penerimaan.
               </p>
             </div>
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
               <label className="text-xs font-semibold text-slate-700">
-                Margin Standar Apotek (%):
+                Margin Acuan Default (%):
               </label>
               <input
                 type="number"
@@ -1278,42 +1357,97 @@ export default function KasirApotekView({
           </div>
 
           <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full text-left border-collapse text-xs min-w-[780px]">
               <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold">Kode & Nama Sediaan</th>
-                  <th className="py-2.5 px-3 font-semibold">Satuan</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">HNA / Harga Modal</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Harga + Margin ({defaultMarginPct}%)</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Harga Jual Kustom (Rp)</th>
+                  <th className="py-2.5 px-3 font-semibold">Jenis & Satuan</th>
+                  <th className="py-2.5 px-3 font-semibold">Kategori Pergerakan / Margin</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">HNA / Modal</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Margin Item (%)</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Harga Jual Aktif (Rp)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {medicines.map((med) => {
                   const cost = getCostPrice(med.id);
-                  const autoPrice = Math.ceil((cost * (1 + defaultMarginPct / 100)) / 100) * 100;
-                  const customVal = customSellPrices[med.id] ?? '';
+                  const activeSell = getRecommendedSellPrice(med.id);
+                  const activePct =
+                    itemMargins[med.id]?.marginPct ??
+                    (cost > 0 ? Number((((activeSell - cost) / cost) * 100).toFixed(1)) : defaultMarginPct);
+                  const activeProfile =
+                    itemMargins[med.id]?.marginProfile ||
+                    (med.itemKind === 'bmhp'
+                      ? 'alkes_bmhp'
+                      : med.type === 'generik' && cost <= 2500
+                      ? 'generik'
+                      : med.type === 'paten'
+                      ? 'paten'
+                      : 'fast_moving');
+
                   return (
                     <tr key={med.id} className="hover:bg-slate-50/80">
                       <td className="py-2.5 px-3">
                         <div className="font-semibold text-slate-900">{med.name}</div>
                         <div className="text-[11px] font-mono text-slate-500">{med.id}</div>
                       </td>
-                      <td className="py-2.5 px-3 text-slate-600">{med.unit}</td>
+                      <td className="py-2.5 px-3 text-slate-600">
+                        <div>{med.unit}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {med.type === 'paten' ? 'Bermerk / Paten' : 'Generik'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <select
+                          value={activeProfile}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const presetPctMap: Record<string, number> = {
+                              fast_moving: 15,
+                              slow_moving: 30,
+                              generik: 35,
+                              paten: 20,
+                              alkes_bmhp: 25
+                            };
+                            const pctToApply = presetPctMap[val] ?? activePct;
+                            saveCustomItemMarginPct(med.id, pctToApply, val);
+                          }}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700"
+                        >
+                          <option value="fast_moving">Fast Moving (15%)</option>
+                          <option value="slow_moving">Slow Moving (30%)</option>
+                          <option value="generik">Generik Murah (35%)</option>
+                          <option value="paten">Bermerk / Paten (20%)</option>
+                          <option value="alkes_bmhp">BMHP / Alkes (25%)</option>
+                          <option value="custom">Kustom Manual</option>
+                        </select>
+                      </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
                         {formatRupiah(cost)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                        {formatRupiah(autoPrice)}
+                      <td className="py-2.5 px-3 text-right">
+                        <div className="inline-flex items-center gap-1 justify-end">
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={0}
+                            max={500}
+                            value={activePct}
+                            onChange={(e) =>
+                              saveCustomItemMarginPct(med.id, Math.max(0, Number(e.target.value) || 0), 'custom')
+                            }
+                            className="w-20 rounded-lg border border-emerald-200 px-2 py-1 text-right font-mono tabular-nums font-bold text-emerald-700"
+                          />
+                          <span className="text-xs font-bold text-emerald-600">%</span>
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         <input
                           type="number"
                           min={0}
-                          value={customVal}
-                          onChange={(e) => saveCustomSellPrice(med.id, Number(e.target.value) || 0)}
-                          placeholder={String(autoPrice)}
-                          className="w-32 rounded-lg border border-slate-200 px-2.5 py-1 text-right font-mono tabular-nums font-bold text-emerald-800"
+                          value={customSellPrices[med.id] ?? activeSell}
+                          onChange={(e) => saveCustomSellPrice(med.id, Number(e.target.value) || 0, cost, 'custom')}
+                          className="w-32 rounded-lg border-2 border-emerald-400 bg-emerald-50/30 px-2.5 py-1 text-right font-mono tabular-nums font-bold text-emerald-900"
                         />
                       </td>
                     </tr>

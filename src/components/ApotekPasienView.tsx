@@ -4,8 +4,8 @@
  */
 
 import React, { useState, useMemo, useRef } from 'react';
-import { Medicine, Prescription, PrescriptionItem, StockStore } from '../types';
-import { FileText, Plus, Search, Trash2, CheckCircle, Database, AlertCircle, ShoppingBag, Eye, Calendar, Edit, X, ArrowRight, ArrowDownLeft, Pill, Upload, UserRound, Stethoscope } from 'lucide-react';
+import { Medicine, Prescription, PrescriptionItem, StockStore, FacilityMode } from '../types';
+import { FileText, Plus, Search, Trash2, CheckCircle, Database, AlertCircle, ShoppingBag, Eye, Calendar, Edit, X, ArrowRight, ArrowDownLeft, Pill, Upload, UserRound, Stethoscope, Layers, RefreshCw, Sparkles, CheckSquare } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { supabase } from '../firebase';
 
@@ -13,6 +13,7 @@ interface ApotekPasienViewProps {
   medicines: Medicine[];
   prescriptions: Prescription[];
   stocks: StockStore;
+  facilityMode?: FacilityMode;
   onAddPrescription: (prescription: Prescription) => void;
   onDeletePrescription?: (rxId: string) => void;
   onUpdatePrescription?: (rxId: string, updatedRx: Prescription) => void;
@@ -22,10 +23,20 @@ interface ApotekPasienViewProps {
   onNavigateChange?: (view: string) => void;
 }
 
+interface EPuskesmasStagedItem {
+  medicineId: string;
+  medicineName: string;
+  unit: string;
+  poliSource: string;
+  patientCount: number;
+  accumulatedQty: number;
+}
+
 export default function ApotekPasienView({
   medicines,
   prescriptions,
   stocks,
+  facilityMode = 'puskesmas',
   onAddPrescription,
   onDeletePrescription,
   onUpdatePrescription,
@@ -34,6 +45,7 @@ export default function ApotekPasienView({
   onNotify,
   onNavigateChange,
 }: ApotekPasienViewProps) {
+  const isCommercialMode = facilityMode === 'apotek_komersil';
   // Notification helper
   const showNotice = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
     if (onNotify) {
@@ -45,19 +57,193 @@ export default function ApotekPasienView({
   const importInputRef = useRef<HTMLInputElement>(null);
   const [importingExcel,setImportingExcel]=useState(false);
   const [importSummary,setImportSummary]=useState<{file:string;rows:number}|null>(null);
+
+  // State for e-Puskesmas Accumulated Expenditure panel (Mode Puskesmas)
+  const [showEPuskesmasPanel, setShowEPuskesmasPanel] = useState(!isCommercialMode);
+  const [ePuskPoli, setEPuskPoli] = useState('Poli Umum (e-Puskesmas)');
+  const [ePuskMedId, setEPuskMedId] = useState('');
+  const [ePuskQty, setEPuskQty] = useState<number>(0);
+  const [ePuskPatientCount, setEPuskPatientCount] = useState<number>(1);
+  const [ePuskPasteText, setEPuskPasteText] = useState('');
+  const [ePuskStagedList, setEPuskStagedList] = useState<EPuskesmasStagedItem[]>([]);
+
+  // Parse medicine lines from e-Puskesmas text or Excel column (e.g. "Paracetamol 500mg 30; Amoxicillin 500mg 20")
+  const parseAndAccumulateEPuskesmasLines = (rawLines: Array<{ text: string; poli?: string }>) => {
+    const map = new Map<string, EPuskesmasStagedItem>();
+    ePuskStagedList.forEach((it) => map.set(`${it.medicineId}__${it.poliSource}`, { ...it }));
+
+    let matchedRows = 0;
+    rawLines.forEach(({ text, poli }) => {
+      const chunks = String(text || '')
+        .split(/[\n;|]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      chunks.forEach((chunk) => {
+        const lower = chunk.toLowerCase();
+        const med = medicines.find((m) => {
+          const baseName = m.name.toLowerCase().split('(')[0].trim();
+          const firstWord = baseName.split(/\s+/)[0];
+          return lower.includes(baseName) || (firstWord.length >= 4 && lower.includes(firstWord));
+        });
+        if (!med) return;
+        const numMatch = chunk.match(/(\d+)\s*(tab|pcs|btl|kap|kaps|strip|amp|supp|bungkus)?$/i) || chunk.match(/\b(\d+)\b/g);
+        let parsedQty = 10;
+        if (Array.isArray(numMatch)) {
+          const lastNum = Number(numMatch[numMatch.length - 1]);
+          if (lastNum > 0 && lastNum !== 500 && lastNum !== 250) parsedQty = lastNum;
+        }
+        const sourcePoli = poli || ePuskPoli;
+        const key = `${med.id}__${sourcePoli}`;
+        const existing = map.get(key);
+        if (existing) {
+          existing.accumulatedQty += parsedQty;
+          existing.patientCount += 1;
+        } else {
+          map.set(key, {
+            medicineId: med.id,
+            medicineName: med.name,
+            unit: med.unit,
+            poliSource: sourcePoli,
+            patientCount: 1,
+            accumulatedQty: parsedQty
+          });
+        }
+        matchedRows++;
+      });
+    });
+
+    setEPuskStagedList(Array.from(map.values()));
+    return matchedRows;
+  };
+
+  const handleAddEPuskesmasManualItem = () => {
+    if (!ePuskMedId || ePuskQty <= 0) {
+      showNotice('warning', 'Pilih obat dan masukkan jumlah pengeluaran dari e-Puskesmas.');
+      return;
+    }
+    const med = medicines.find((m) => m.id === ePuskMedId);
+    if (!med) return;
+    setEPuskStagedList((prev) => {
+      const idx = prev.findIndex((x) => x.medicineId === med.id && x.poliSource === ePuskPoli);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = {
+          ...copy[idx],
+          accumulatedQty: copy[idx].accumulatedQty + ePuskQty,
+          patientCount: copy[idx].patientCount + Math.max(1, ePuskPatientCount)
+        };
+        return copy;
+      }
+      return [
+        ...prev,
+        {
+          medicineId: med.id,
+          medicineName: med.name,
+          unit: med.unit,
+          poliSource: ePuskPoli,
+          patientCount: Math.max(1, ePuskPatientCount),
+          accumulatedQty: ePuskQty
+        }
+      ];
+    });
+    setEPuskMedId('');
+    setEPuskQty(0);
+    setEPuskPatientCount(1);
+  };
+
+  const handleLoadSampleEPuskesmasBatch = () => {
+    const sampleLines = [
+      { text: 'Paracetamol 500mg 40; Amoxicillin 500mg 30; Amlodipine 5mg 20', poli: 'Poli Umum (e-Puskesmas)' },
+      { text: 'Paracetamol 500mg 30; Metformin 500mg 30', poli: 'Poli Lansia / PTM (e-Puskesmas)' },
+      { text: 'Amoxsan Sirup 5; Sanmol Sirup 8', poli: 'Poli KIA / MTBS (e-Puskesmas)' },
+      { text: 'Amoxicillin 500mg 20; Paracetamol 500mg 20', poli: 'Poli Gigi (e-Puskesmas)' }
+    ];
+    const count = parseAndAccumulateEPuskesmasLines(sampleLines);
+    showNotice('info', `${count} baris pengeluaran obat dari poli e-Puskesmas berhasil ditarik dan diakumulasi per item obat.`);
+  };
+
+  const handleCommitEPuskesmasAccumulation = () => {
+    if (ePuskStagedList.length === 0) {
+      showNotice('warning', 'Belum ada daftar akumulasi pengeluaran e-Puskesmas yang akan diposting.');
+      return;
+    }
+
+    // Group by poliSource so each poli creates a clear e-Puskesmas accumulated expenditure record & deducts FEFO stock
+    const groupedByPoli = new Map<string, { items: PrescriptionItem[]; totalPatients: number }>();
+    ePuskStagedList.forEach((st) => {
+      const cur = groupedByPoli.get(st.poliSource) || { items: [], totalPatients: 0 };
+      const existingItem = cur.items.find((i) => i.medicineId === st.medicineId);
+      if (existingItem) {
+        existingItem.qty += st.accumulatedQty;
+      } else {
+        cur.items.push({
+          medicineId: st.medicineId,
+          qty: st.accumulatedQty,
+          dosage: `Akumulasi e-Puskesmas (${st.patientCount} Kunjungan)`,
+          isCompound: false
+        });
+      }
+      cur.totalPatients += st.patientCount;
+      groupedByPoli.set(st.poliSource, cur);
+    });
+
+    let totalItemsPosted = 0;
+    groupedByPoli.forEach((group, poliName) => {
+      const newRx: Prescription = {
+        id: `EPUSK-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 4).toUpperCase()}`,
+        date: systemDate,
+        patientName: `[AKUMULASI e-PUSKESMAS] ${poliName} (${group.totalPatients} Pasien)`,
+        drName: 'Sinkronisasi e-Puskesmas',
+        age: 35,
+        type: poliName.toLowerCase().includes('igd') || poliName.toLowerCase().includes('inap') ? 'Rawat Inap' : 'Rawat Jalan',
+        paymentType: 'JKN',
+        counseling: true,
+        drugInformation: true,
+        items: group.items,
+        timestamp: new Date().toISOString()
+      };
+      onAddPrescription(newRx);
+      totalItemsPosted += group.items.length;
+    });
+
+    setEPuskStagedList([]);
+    setEPuskPasteText('');
+    showNotice(
+      'success',
+      `Akumulasi pengeluaran e-Puskesmas (${totalItemsPosted} item obat) berhasil diposting! Stok Ruang Farmasi otomatis terpotong dan terakumulasi ke LPLPO.`
+    );
+  };
+
   const importPatientExcel=async(file:File)=>{
-    if(!supabase){showNotice('error','Supabase belum terhubung.');return;}
     setImportingExcel(true);
     try{
       const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true}); const ws=wb.Sheets[wb.SheetNames[0]];
       const matrix=XLSX.utils.sheet_to_json<any[]>(ws,{header:1,defval:''}); const headerRow=matrix.findIndex(r=>String(r?.[0]||'').trim()==='No.');
-      if(headerRow<0) throw new Error('Header "No." tidak ditemukan. Gunakan format Laporan Harian - Pelayanan Pasien.');
+      if(headerRow<0) throw new Error('Header "No." tidak ditemukan. Gunakan format Laporan Harian - Pelayanan Pasien e-Puskesmas.');
       const headers=(matrix[headerRow]||[]).map((x:any)=>String(x||'').trim()); const rows=matrix.slice(headerRow+1).filter(r=>r?.[0]!==''&&r?.[0]!=null);
       const isoDate=(v:any)=>{if(!v)return null;const d=v instanceof Date?v:new Date(v);return Number.isNaN(d.getTime())?null:d.toISOString().slice(0,10)}; const isoTs=(v:any)=>{if(!v)return null;const d=v instanceof Date?v:new Date(v);return Number.isNaN(d.getTime())?null:d.toISOString()};
       const val=(r:any[],h:string)=>r[headers.indexOf(h)]??''; const txt=(v:any)=>v===''||v==null?null:String(v);
-      const payload=rows.map((r:any[],idx:number)=>({source_file:file.name,source_row:headerRow+idx+2,visit_date:isoDate(val(r,'Tanggal')),patient_name:txt(val(r,'Nama Pasien')),erm_no:txt(val(r,'No. eRM')),nik:txt(val(r,'NIK')),kk_no:txt(val(r,'No. KK')),old_rm_no:txt(val(r,'No. RM Lama')),document_rm_no:txt(val(r,'No. Dokumen RM')),gender:txt(val(r,'Jenis Kelamin')),phone:txt(val(r,'No Telp')),address:txt(val(r,'Alamat')),rt:txt(val(r,'RT')),rw:txt(val(r,'RW')),occupation:txt(val(r,'Pekerjaan')),examination_at:isoTs(val(r,'Tanggal Pemeriksaan')),village:txt(val(r,'Kelurahan')),birth_place:txt(val(r,'Tempat Lahir')),birth_date:isoDate(val(r,'Tgl.Lahir')),age_year:txt(val(r,'Umur Tahun')),age_month:txt(val(r,'Umur Bulan')),age_day:txt(val(r,'Umur Hari')),father_name:txt(val(r,'Nama Ayah')),mother_name:txt(val(r,'Nama Ibu')),visit_type:txt(val(r,'Jenis Kunjungan')),clinic_room:txt(val(r,'Poli/Ruangan')),insurance:txt(val(r,'Asuransi')),insurance_no:txt(val(r,'No. Asuransi')),abnormality:txt(val(r,'Kelainan')),doctor_name:txt(val(r,'Dokter / Tenaga Medis')),care_provider:txt(val(r,'Perawat / Bidan / Nutrisionist / Sanitarian')),soap_assessment:txt(val(r,'SOAP Assessment')),soap_subjective:txt(val(r,'SOAP Subjective')),soap_objective:txt(val(r,'SOAP Objective')),soap_planning:txt(val(r,'SOAP Planning')),chief_complaint:txt(val(r,'Keluhan Utama')),additional_complaint:txt(val(r,'Keluhan Tambahan')),illness_duration:txt(val(r,'Lama Sakit')),smoking:txt(val(r,'Merokok')),alcohol:txt(val(r,'Konsumsi Alkohol')),low_fruit_vegetable:txt(val(r,'Kurang Sayur/Buah')),therapy:txt(val(r,'Terapi')),education:txt(val(r,'Edukasi')),nursing_action:txt(val(r,'Tindakan Keperawatan')),notes:txt(val(r,'Keterangan')),rps:txt(val(r,'RPS')),rpd:txt(val(r,'RPD')),rpk:txt(val(r,'RPK')),allergy:txt(val(r,'Alergi')),consciousness:txt(val(r,'Kesadaran')),triage:txt(val(r,'Triage')),height:txt(val(r,'Tinggi')),weight:txt(val(r,'Berat Badan')),waist:txt(val(r,'Lingkar Perut')),bmi:txt(val(r,'IMT')),bmi_result:txt(val(r,'Hasil IMT')),systolic:txt(val(r,'Sistole')),diastolic:txt(val(r,'Diastole')),respiration:txt(val(r,'Nafas')),pulse:txt(val(r,'Detak Nadi')),heart_rate:txt(val(r,'Detak Jantung')),temperature:txt(val(r,'Suhu')),functional_assessment:txt(val(r,'Aktifitas Fisik dan Assessment Fungsional')),pain_scale:txt(val(r,'Skala Nyeri')),icd1:txt(val(r,'ICD-X 1')),diagnosis1:txt(val(r,'Diagnosa 1')),case_type1:txt(val(r,'Jenis Kasus 1')),icd2:txt(val(r,'ICD-X 2')),diagnosis2:txt(val(r,'Diagnosa 2')),case_type2:txt(val(r,'Jenis Kasus 2')),icd3:txt(val(r,'ICD-X 3')),diagnosis3:txt(val(r,'Diagnosa 3')),case_type3:txt(val(r,'Jenis Kasus 3')),icd4:txt(val(r,'ICD-X 4')),diagnosis4:txt(val(r,'Diagnosa 4')),case_type4:txt(val(r,'Jenis Kasus 4')),icd5:txt(val(r,'ICD-X 5')),diagnosis5:txt(val(r,'Diagnosa 5')),case_type5:txt(val(r,'Jenis Kasus 5')),procedure_text:txt(val(r,'Tindakan')),prescription_text:txt(val(r,'Resep')),pharmacist:txt(val(r,'Apoteker')),internal_referral:txt(val(r,'Pendaftaran/Rujukan Internal')),queue_duration:txt(val(r,'Lama Antrean')),examination_duration:txt(val(r,'Lama Pemeriksaan')),medication_service_duration:txt(val(r,'Lama Pelayanan Obat')),registration_officer:txt(val(r,'Petugas Pendaftaran')),raw_data:Object.fromEntries(headers.map((h,i)=>[h,r[i] instanceof Date?r[i].toISOString():r[i]]))}));
-      for(let i=0;i<payload.length;i+=200){const {error}=await supabase.from('patient_service_imports').upsert(payload.slice(i,i+200),{onConflict:'source_file,source_row'});if(error)throw error;}
-      setImportSummary({file:file.name,rows:payload.length});showNotice('success',`${payload.length} data pelayanan pasien berhasil diimpor lengkap.`);
+
+      // Automatically accumulate medicine expenditures from the "Resep" and "Poli/Ruangan" columns of e-Puskesmas export!
+      const ePuskRxLines: Array<{ text: string; poli?: string }> = [];
+      rows.forEach((r: any[]) => {
+        const rxTxt = txt(val(r, 'Resep')) || txt(val(r, 'Terapi'));
+        const poliTxt = txt(val(r, 'Poli/Ruangan')) || 'Poli e-Puskesmas';
+        if (rxTxt) {
+          ePuskRxLines.push({ text: rxTxt, poli: `${poliTxt} (e-Puskesmas)` });
+        }
+      });
+      if (ePuskRxLines.length > 0) {
+        parseAndAccumulateEPuskesmasLines(ePuskRxLines);
+        setShowEPuskesmasPanel(true);
+      }
+
+      if (supabase) {
+        const payload=rows.map((r:any[],idx:number)=>({source_file:file.name,source_row:headerRow+idx+2,visit_date:isoDate(val(r,'Tanggal')),patient_name:txt(val(r,'Nama Pasien')),erm_no:txt(val(r,'No. eRM')),nik:txt(val(r,'NIK')),kk_no:txt(val(r,'No. KK')),old_rm_no:txt(val(r,'No. RM Lama')),document_rm_no:txt(val(r,'No. Dokumen RM')),gender:txt(val(r,'Jenis Kelamin')),phone:txt(val(r,'No Telp')),address:txt(val(r,'Alamat')),rt:txt(val(r,'RT')),rw:txt(val(r,'RW')),occupation:txt(val(r,'Pekerjaan')),examination_at:isoTs(val(r,'Tanggal Pemeriksaan')),village:txt(val(r,'Kelurahan')),birth_place:txt(val(r,'Tempat Lahir')),birth_date:isoDate(val(r,'Tgl.Lahir')),age_year:txt(val(r,'Umur Tahun')),age_month:txt(val(r,'Umur Bulan')),age_day:txt(val(r,'Umur Hari')),father_name:txt(val(r,'Nama Ayah')),mother_name:txt(val(r,'Nama Ibu')),visit_type:txt(val(r,'Jenis Kunjungan')),clinic_room:txt(val(r,'Poli/Ruangan')),insurance:txt(val(r,'Asuransi')),insurance_no:txt(val(r,'No. Asuransi')),abnormality:txt(val(r,'Kelainan')),doctor_name:txt(val(r,'Dokter / Tenaga Medis')),care_provider:txt(val(r,'Perawat / Bidan / Nutrisionist / Sanitarian')),soap_assessment:txt(val(r,'SOAP Assessment')),soap_subjective:txt(val(r,'SOAP Subjective')),soap_objective:txt(val(r,'SOAP Objective')),soap_planning:txt(val(r,'SOAP Planning')),chief_complaint:txt(val(r,'Keluhan Utama')),additional_complaint:txt(val(r,'Keluhan Tambahan')),illness_duration:txt(val(r,'Lama Sakit')),smoking:txt(val(r,'Merokok')),alcohol:txt(val(r,'Konsumsi Alkohol')),low_fruit_vegetable:txt(val(r,'Kurang Sayur/Buah')),therapy:txt(val(r,'Terapi')),education:txt(val(r,'Edukasi')),nursing_action:txt(val(r,'Tindakan Keperawatan')),notes:txt(val(r,'Keterangan')),rps:txt(val(r,'RPS')),rpd:txt(val(r,'RPD')),rpk:txt(val(r,'RPK')),allergy:txt(val(r,'Alergi')),consciousness:txt(val(r,'Kesadaran')),triage:txt(val(r,'Triage')),height:txt(val(r,'Tinggi')),weight:txt(val(r,'Berat Badan')),waist:txt(val(r,'Lingkar Perut')),bmi:txt(val(r,'IMT')),bmi_result:txt(val(r,'Hasil IMT')),systolic:txt(val(r,'Sistole')),diastolic:txt(val(r,'Diastole')),respiration:txt(val(r,'Nafas')),pulse:txt(val(r,'Detak Nadi')),heart_rate:txt(val(r,'Detak Jantung')),temperature:txt(val(r,'Suhu')),functional_assessment:txt(val(r,'Aktifitas Fisik dan Assessment Fungsional')),pain_scale:txt(val(r,'Skala Nyeri')),icd1:txt(val(r,'ICD-X 1')),diagnosis1:txt(val(r,'Diagnosa 1')),case_type1:txt(val(r,'Jenis Kasus 1')),icd2:txt(val(r,'ICD-X 2')),diagnosis2:txt(val(r,'Diagnosa 2')),case_type2:txt(val(r,'Jenis Kasus 2')),icd3:txt(val(r,'ICD-X 3')),diagnosis3:txt(val(r,'Diagnosa 3')),case_type3:txt(val(r,'Jenis Kasus 3')),icd4:txt(val(r,'ICD-X 4')),diagnosis4:txt(val(r,'Diagnosa 4')),case_type4:txt(val(r,'Jenis Kasus 4')),icd5:txt(val(r,'ICD-X 5')),diagnosis5:txt(val(r,'Diagnosa 5')),case_type5:txt(val(r,'Jenis Kasus 5')),procedure_text:txt(val(r,'Tindakan')),prescription_text:txt(val(r,'Resep')),pharmacist:txt(val(r,'Apoteker')),internal_referral:txt(val(r,'Pendaftaran/Rujukan Internal')),queue_duration:txt(val(r,'Lama Antrean')),examination_duration:txt(val(r,'Lama Pemeriksaan')),medication_service_duration:txt(val(r,'Lama Pelayanan Obat')),registration_officer:txt(val(r,'Petugas Pendaftaran')),raw_data:Object.fromEntries(headers.map((h,i)=>[h,r[i] instanceof Date?r[i].toISOString():r[i]]))}));
+        for(let i=0;i<payload.length;i+=200){const {error}=await supabase.from('patient_service_imports').upsert(payload.slice(i,i+200),{onConflict:'source_file,source_row'});if(error)throw error;}
+      }
+      setImportSummary({file:file.name,rows:rows.length});showNotice('success',`${rows.length} baris e-Puskesmas berhasil diimpor & pengeluaran obat telah diakumulasi otomatis.`);
     }catch(err:any){showNotice('error','Import Excel gagal: '+(err?.message||err));}finally{setImportingExcel(false);if(importInputRef.current)importInputRef.current.value='';}
   };
 
@@ -284,54 +470,279 @@ export default function ApotekPasienView({
     <div className="space-y-6" id="apotek-container">
       {/* Ecosystem Visual Integration Navigator */}
       <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="bg-emerald-500 rounded p-1 text-white">
             <Pill className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-emerald-800">Alur Ekosistem SIFP:</span>
-          <button
-            onClick={() => onNavigateChange?.('ampra')}
-            className="text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2 py-0.5 rounded transition-colors flex items-center gap-1 font-semibold"
-          >
-            &larr; Pantau Ampra Farmasi
-          </button>
-          <span className="text-emerald-600 font-medium break-words min-w-0">&rarr; <span className="font-bold underline decoration-emerald-300">Pelayanan Resep Pasien</span> &rarr;</span>
-          <button
-            onClick={() => onNavigateChange?.('kasir')}
-            className="text-emerald-800 hover:text-emerald-950 bg-emerald-100/80 border border-emerald-300 hover:bg-emerald-200 px-2.5 py-0.5 rounded transition-colors flex items-center gap-1 font-bold"
-          >
-            Kasir & POS Apotek &rarr;
-          </button>
+          <span className="font-semibold text-emerald-800">
+            {isCommercialMode ? 'Alur Apotek Komersil:' : 'Alur Pelayanan Puskesmas (Tanpa Penjualan):'}
+          </span>
+          {!isCommercialMode && (
+            <button
+              onClick={() => onNavigateChange?.('ampra')}
+              className="text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2 py-0.5 rounded transition-colors flex items-center gap-1 font-semibold"
+            >
+              &larr; Distribusi Ampra Unit
+            </button>
+          )}
+          <span className="text-emerald-600 font-medium break-words min-w-0">
+            &rarr;{' '}
+            <span className="font-bold underline decoration-emerald-300">
+              {isCommercialMode ? 'Pelayanan Resep Dokter' : 'Pelayanan Resep & Akumulasi e-Puskesmas'}
+            </span>{' '}
+            &rarr;
+          </span>
+          {isCommercialMode && (
+            <button
+              onClick={() => onNavigateChange?.('kasir')}
+              className="text-emerald-800 hover:text-emerald-950 bg-emerald-100/80 border border-emerald-300 hover:bg-emerald-200 px-2.5 py-0.5 rounded transition-colors flex items-center gap-1 font-bold"
+            >
+              Kasir & POS Apotek &rarr;
+            </button>
+          )}
           <button
             onClick={() => onNavigateChange?.('reports')}
             className="text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2 py-0.5 rounded transition-colors flex items-center gap-1 font-semibold"
           >
-            Audit Resep
+            {isCommercialMode ? 'Laporan Resep' : 'Rekap LPLPO & e-Puskesmas'}
             <FileText className="w-3 h-3" />
           </button>
         </div>
-        <div className="text-[10px] text-emerald-700 animate-pulse font-mono shadow-xs bg-white px-2 py-0.5 rounded border border-emerald-100 flex items-center gap-1">
-          <CheckCircle className="w-3 h-3 text-emerald-500" /> Stok Ruang Farmasi Terintegrasi
+        <div className="text-[10px] text-emerald-700 font-mono shadow-xs bg-white px-2.5 py-0.5 rounded border border-emerald-100 flex items-center gap-1 font-bold">
+          <CheckCircle className="w-3 h-3 text-emerald-500" />
+          {isCommercialMode ? 'Terhubung ke Kasir POS' : 'Puskesmas: Non-Komersil (Akumulasi e-Puskesmas)'}
         </div>
       </div>
 
       {/* Overview stats and title */}
       <div className="flex flex-wrap justify-between items-center gap-4" id="apotek-header-bar">
         <div>
-          <h2 className="text-xl md:text-2xl font-bold text-slate-800 font-display">Pelayanan Resep Ruang Farmasi</h2>
+          <h2 className="text-xl md:text-2xl font-bold text-slate-800 font-display">
+            {isCommercialMode
+              ? 'Pelayanan Resep Dokter (Apotek)'
+              : 'Pelayanan Resep & Akumulasi Pengeluaran e-Puskesmas'}
+          </h2>
           <p className="text-xs text-slate-500">
-            Penyiapan obat resep pasien rawat jalan & rawat inap. Stok dipotong seketika secara real-time.
+            {isCommercialMode
+              ? 'Penyiapan obat resep pelanggan apotek. Stok dipotong seketika secara real-time.'
+              : 'Puskesmas tidak menjual obat. Pengeluaran obat terakumulasi otomatis dari inputan aplikasi e-Puskesmas maupun resep ruang farmasi.'}
           </p>
         </div>
 
-        {!showForm && <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-          <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={e=>e.target.files?.[0]&&importPatientExcel(e.target.files[0])}/>
-          <button onClick={()=>importInputRef.current?.click()} disabled={importingExcel} className="flex items-center justify-center gap-2 border border-emerald-200 bg-white text-emerald-700 font-semibold text-sm px-4 py-2.5 rounded-xl hover:bg-emerald-50 disabled:opacity-50"><Upload className="w-4 h-4"/>{importingExcel?'Mengimpor…':'Import Excel Pasien'}</button>
-          <button onClick={() => setShowForm(true)} className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition shadow-sm" id="register-rx-btn"><Plus className="w-4 h-4" /> Input Resep Baru</button>
-        </div>}
+        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+          <input ref={importInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e=>e.target.files?.[0]&&importPatientExcel(e.target.files[0])}/>
+          <button onClick={()=>importInputRef.current?.click()} disabled={importingExcel} className="flex items-center justify-center gap-2 border border-emerald-200 bg-white text-emerald-700 font-semibold text-sm px-4 py-2.5 rounded-xl hover:bg-emerald-50 disabled:opacity-50">
+            <Upload className="w-4 h-4"/>
+            {importingExcel ? 'Mengimpor…' : 'Impor File e-Puskesmas (.xlsx)'}
+          </button>
+          {!isCommercialMode && (
+            <button
+              type="button"
+              onClick={() => setShowEPuskesmasPanel((v) => !v)}
+              className="flex items-center justify-center gap-2 border border-teal-300 bg-teal-50 text-teal-800 font-bold text-sm px-4 py-2.5 rounded-xl hover:bg-teal-100 transition"
+            >
+              <Layers className="w-4 h-4" />
+              {showEPuskesmasPanel ? 'Sembunyikan Panel e-Puskesmas' : 'Akumulasi Inputan e-Puskesmas'}
+            </button>
+          )}
+          {!showForm && (
+            <button onClick={() => setShowForm(true)} className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition shadow-sm" id="register-rx-btn">
+              <Plus className="w-4 h-4" /> Input Resep Individual
+            </button>
+          )}
+        </div>
       </div>
 
-      {importSummary&&<div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs text-emerald-800"><b>Import terakhir:</b> {importSummary.file} • {importSummary.rows.toLocaleString('id-ID')} baris pelayanan pasien.</div>}
+      {importSummary&&<div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs text-emerald-800"><b>Import e-Puskesmas terakhir:</b> {importSummary.file} • {importSummary.rows.toLocaleString('id-ID')} baris pelayanan pasien telah diakumulasi.</div>}
+
+      {/* KHUSUS MODE PUSKESMAS: AKUMULASI PENGELUARAN DARI INPUTAN APLIKASI E-PUSKESMAS */}
+      {!isCommercialMode && showEPuskesmasPanel && (
+        <div className="bg-white rounded-2xl border-2 border-teal-200/80 shadow-xs overflow-hidden" id="epuskesmas-accumulation-card">
+          <div className="bg-gradient-to-r from-teal-900 to-emerald-900 text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-300/30 text-emerald-200 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                <Sparkles className="w-3 h-3" /> Integrasi Pengeluaran Non-Penjualan Puskesmas
+              </div>
+              <h3 className="font-bold font-display text-base sm:text-lg">
+                Akumulasi Pengeluaran Obat dari Inputan Aplikasi e-Puskesmas
+              </h3>
+              <p className="text-xs text-teal-100 mt-0.5">
+                Kumpulkan dan akumulasikan pengeluaran obat harian dari setiap Poli pada aplikasi <b>e-Puskesmas</b> untuk langsung memotong stok Ruang Farmasi & mengisi pemakaian LPLPO.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleLoadSampleEPuskesmasBatch}
+                className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Tarik Batch Harian e-Puskesmas
+              </button>
+            </div>
+          </div>
+
+          <div className="p-4 sm:p-5 space-y-5">
+            {/* Input Akumulasi Cepat per Poli e-Puskesmas atau Paste */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-7 bg-slate-50 rounded-xl p-4 border border-slate-200/80 space-y-3">
+                <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                  1. Input / Tambah Pengeluaran dari Poli e-Puskesmas
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                  <div className="sm:col-span-4">
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Poli / Sumber e-Puskesmas</label>
+                    <select
+                      value={ePuskPoli}
+                      onChange={(e) => setEPuskPoli(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      <option value="Poli Umum (e-Puskesmas)">Poli Umum (e-Puskesmas)</option>
+                      <option value="Poli Gigi (e-Puskesmas)">Poli Gigi (e-Puskesmas)</option>
+                      <option value="Poli KIA / KB (e-Puskesmas)">Poli KIA / KB (e-Puskesmas)</option>
+                      <option value="Poli MTBS / Anak (e-Puskesmas)">Poli MTBS / Anak (e-Puskesmas)</option>
+                      <option value="Poli Lansia / PTM (e-Puskesmas)">Poli Lansia / PTM (e-Puskesmas)</option>
+                      <option value="IGD / Rawat Tindakan (e-Puskesmas)">IGD / Rawat Tindakan (e-Puskesmas)</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Obat / BMHP</label>
+                    <select
+                      value={ePuskMedId}
+                      onChange={(e) => setEPuskMedId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      <option value="">-- Pilih Obat --</option>
+                      {medicines.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} (Stok: {apotekStock[m.id]?.total || 0} {m.unit})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Jml Keluar</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ePuskQty || ''}
+                      onChange={(e) => setEPuskQty(Number(e.target.value) || 0)}
+                      placeholder="Qty"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-800"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={handleAddEPuskesmasManualItem}
+                      className="w-full rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs py-2 px-3 transition"
+                    >
+                      + Akumulasi
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 bg-slate-50 rounded-xl p-4 border border-slate-200/80 space-y-2.5">
+                <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                  2. Atau Tempel Salinan Resep dari e-Puskesmas
+                </h4>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={ePuskPasteText}
+                    onChange={(e) => setEPuskPasteText(e.target.value)}
+                    placeholder="Contoh: Paracetamol 500mg 30; Amoxicillin 500mg 20"
+                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!ePuskPasteText.trim()) return;
+                      const c = parseAndAccumulateEPuskesmasLines([{ text: ePuskPasteText, poli: ePuskPoli }]);
+                      setEPuskPasteText('');
+                      showNotice('info', `${c} item obat dari teks e-Puskesmas berhasil ditambahkan ke akumulasi.`);
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shrink-0"
+                  >
+                    Proses Teks
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Anda juga dapat menekan tombol <b>Impor File e-Puskesmas (.xlsx)</b> di kanan atas untuk mengakumulasi ratusan baris kunjungan pasien sekaligus.
+                </p>
+              </div>
+            </div>
+
+            {/* Staged e-Puskesmas Accumulation Table */}
+            {ePuskStagedList.length > 0 && (
+              <div className="border border-teal-200 rounded-xl overflow-hidden bg-teal-50/30">
+                <div className="p-3 bg-teal-100/60 border-b border-teal-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-teal-900">
+                    Daftar Akumulasi Pengeluaran e-Puskesmas Siap Posting ({ePuskStagedList.length} Baris Rekap)
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEPuskStagedList([])}
+                      className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-slate-600 text-xs font-semibold hover:bg-slate-50"
+                    >
+                      Bersihkan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCommitEPuskesmasAccumulation}
+                      className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" /> Posting Akumulasi & Potong Stok Ruang Farmasi
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-white border-b border-teal-100 text-[10px] font-bold text-slate-500 uppercase">
+                      <tr>
+                        <th className="p-2.5">Poli / Sumber e-Puskesmas</th>
+                        <th className="p-2.5">Nama Obat / BMHP</th>
+                        <th className="p-2.5 text-center">Jml Resep / Pasien</th>
+                        <th className="p-2.5 text-center">Total Pengeluaran Terakumulasi</th>
+                        <th className="p-2.5 text-center">Stok Ruang Farmasi</th>
+                        <th className="p-2.5 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-teal-100/60 bg-white">
+                      {ePuskStagedList.map((item, idx) => {
+                        const avail = apotekStock[item.medicineId]?.total || 0;
+                        return (
+                          <tr key={`${item.medicineId}-${idx}`}>
+                            <td className="p-2.5 font-semibold text-teal-800">{item.poliSource}</td>
+                            <td className="p-2.5 font-bold text-slate-800">{item.medicineName}</td>
+                            <td className="p-2.5 text-center font-mono">{item.patientCount} Kunjungan</td>
+                            <td className="p-2.5 text-center font-mono font-extrabold text-rose-700">
+                              -{item.accumulatedQty} {item.unit}
+                            </td>
+                            <td className="p-2.5 text-center font-mono text-slate-600">
+                              {avail} {item.unit}
+                            </td>
+                            <td className="p-2.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => setEPuskStagedList((prev) => prev.filter((_, i) => i !== idx))}
+                                className="text-rose-500 hover:text-rose-700 p-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
             {/* RETAIL PRESCRIPTION INPUT FORM */}
       {showForm && (

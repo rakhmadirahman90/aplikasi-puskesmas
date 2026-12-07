@@ -28,6 +28,7 @@ export default function MasterDataView({
   const [headerSubtitle, setHeaderSubtitle] = useState(systemConfig?.headerSubtitle || '');
   const [footerText, setFooterText] = useState(systemConfig?.footerText || '');
   const [sidebarVisible, setSidebarVisible] = useState(systemConfig?.sidebarVisible !== false);
+  const [facilityMode, setFacilityMode] = useState<'puskesmas' | 'apotek_komersil'>(systemConfig?.facilityMode || 'puskesmas');
 
   useEffect(() => {
     if (systemConfig) {
@@ -35,6 +36,7 @@ export default function MasterDataView({
       setHeaderSubtitle(systemConfig.headerSubtitle || '');
       setFooterText(systemConfig.footerText || '');
       setSidebarVisible(systemConfig.sidebarVisible !== false);
+      if (systemConfig.facilityMode) setFacilityMode(systemConfig.facilityMode);
     }
   }, [systemConfig]);
 
@@ -45,7 +47,8 @@ export default function MasterDataView({
         headerTitle,
         headerSubtitle,
         footerText,
-        sidebarVisible
+        sidebarVisible,
+        facilityMode
       });
     }
   };
@@ -229,6 +232,39 @@ export default function MasterDataView({
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block">Teks Footer (Footer Text)</label>
                   <textarea required value={footerText} onChange={e=>setFooterText(e.target.value)} className="w-full p-2.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none transition-all resize-none h-[108px]" placeholder="Misal: © 2024 SIFP Parepare..." />
+                </div>
+              </div>
+              <div className="col-span-1 md:col-span-2 space-y-2 pt-2">
+                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block">Mode Sasaran Aplikasi</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setFacilityMode('puskesmas')}
+                    className={`p-4 rounded-xl border text-left transition-all ${
+                      facilityMode === 'puskesmas'
+                        ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-500/20'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-bold text-slate-800 text-sm">🏥 Farmasi Puskesmas</div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Lengkap dengan Distribusi (Ampra Unit), Pemakaian Harian Unit/Pustu, Rekonsiliasi Saldo Awal, Penerimaan, Resep & Kasir.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFacilityMode('apotek_komersil')}
+                    className={`p-4 rounded-xl border text-left transition-all ${
+                      facilityMode === 'apotek_komersil'
+                        ? 'border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-500/20'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-bold text-slate-800 text-sm">🏪 Apotek Komersil (Tanpa Ampra Unit)</div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Menyembunyikan Ampra Unit & Pemakaian Pustu. Fokus pada Penerimaan (+ Margin Harga Jual Per Item), Penjualan Kasir/Resep & Laporan.
+                    </p>
+                  </button>
                 </div>
               </div>
               <div className="col-span-1 md:col-span-2 space-y-1.5 pt-2">

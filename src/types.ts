@@ -30,12 +30,25 @@ export interface Medicine {
   description?: string;
 }
 
+export type FacilityMode = 'puskesmas' | 'apotek_komersil';
+
+export type MarginProfileType =
+  | 'fast_moving'
+  | 'slow_moving'
+  | 'generik'
+  | 'paten'
+  | 'alkes_bmhp'
+  | 'custom';
+
 export interface BatchStock {
   batchNo: string;
   expDate: string; // YYYY-MM-DD
   quantity: number;
   source: string;
-  price?: number; // Harga masuk obat
+  price?: number; // Harga masuk obat (HNA)
+  marginPct?: number; // Persentase margin per item (%)
+  sellPrice?: number; // Harga jual satuan yang ditetapkan (Rp)
+  marginProfile?: MarginProfileType;
 }
 
 export interface StockStore {
@@ -56,7 +69,10 @@ export interface ReceiptItem {
   expDate: string; // YYYY-MM-DD
   source: string;
   condition: 'Baik' | 'Rusak';
-  price?: number; // Harga masuk obat
+  price?: number; // Harga masuk obat (HNA)
+  marginPct?: number; // Margin jual per item (%)
+  sellPrice?: number; // Harga jual satuan (Rp)
+  marginProfile?: MarginProfileType; // Kategori margin (Fast Moving / Slow Moving / Generik / Bermerk)
 }
 
 export interface Receipt {
@@ -190,12 +206,35 @@ export type AppRole = 'admin' | 'dinkes' | 'apj' | 'gudang' | 'farmasi' | 'unit'
 export interface UserAccount {
   id: string;
   username: string; // login identifier
-  pin: string; // legacy field; passwords are managed by Supabase Auth
+  pin: string; // password/PIN for employee login
   role: AppRole;
   unitId?: string; // unit if role is 'unit' or 'farmasi'
   name: string;
+  employeeCode?: string; // NIP / Kode Pegawai Apotek (1 akun = 1 pegawai)
+  shift?: string; // Shift Pagi / Siang / Malam / Penuh
+  facilityTarget?: 'puskesmas' | 'apotek_komersil' | 'semua';
   authUserId?: string;
   migrationStatus?: string;
+}
+
+export interface LiveOpnameRecord {
+  id: string;
+  date: string;
+  timestamp: string;
+  unitId: string; // 'ruang_farmasi' or 'gudang'
+  medicineId: string;
+  medicineName: string;
+  unit: string;
+  rackLocation?: string;
+  snapshotTime: string;
+  systemStockAtSnapshot: number;
+  soldDuringOpnameQty: number;
+  expectedCurrentSystemStock: number;
+  physicalCountedQty: number;
+  varianceQty: number; // physicalCountedQty - expectedCurrentSystemStock
+  officerName: string;
+  officerUsername?: string;
+  reason?: string;
 }
 
 export interface UnitInfo {
@@ -212,6 +251,7 @@ export interface SystemConfig {
   footerText: string;
   sidebarVisible: boolean;
   systemDate?: string;
+  facilityMode?: FacilityMode;
 }
 
 export interface AppState {
