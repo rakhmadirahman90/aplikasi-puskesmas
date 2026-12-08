@@ -158,7 +158,7 @@ export default function KasirApotekView({
 
   const saveCustomItemMarginPct = (medicineId: string, pct: number, profileOverride?: string) => {
     const cost = getCostPrice(medicineId);
-    const sell = Math.ceil((cost * (1 + Math.max(0, pct) / 100)) / 100) * 100;
+    const sell = Math.round((cost * (1 + Math.max(0, pct) / 100)) / 100) * 100;
     const next = { ...customSellPrices, [medicineId]: sell };
     const nextMargins = {
       ...itemMargins,
@@ -209,7 +209,7 @@ export default function KasirApotekView({
         if (item.medicineId === medId) {
           if (item.sellPrice && item.sellPrice > 0) return Number(item.sellPrice);
           if (item.marginPct != null && item.price && item.price > 0) {
-            return Math.ceil((Number(item.price) * (1 + Number(item.marginPct) / 100)) / 100) * 100;
+            return Math.round((Number(item.price) * (1 + Number(item.marginPct) / 100)) / 100) * 100;
           }
         }
       }
@@ -217,7 +217,7 @@ export default function KasirApotekView({
     const cost = getCostPrice(medId);
     const itemPct = itemMargins[medId]?.marginPct ?? defaultMarginPct;
     const rawSell = cost * (1 + itemPct / 100);
-    return Math.ceil(rawSell / 100) * 100; // Round up to nearest Rp 100
+    return Math.round(rawSell / 100) * 100; // Round to nearest Rp 100
   };
 
   // POS Cart State
@@ -1429,26 +1429,56 @@ export default function KasirApotekView({
                         <div className="inline-flex items-center gap-1 justify-end">
                           <input
                             type="number"
-                            step="0.5"
+                            step="any"
                             min={0}
-                            max={500}
                             value={activePct}
-                            onChange={(e) =>
-                              saveCustomItemMarginPct(med.id, Math.max(0, Number(e.target.value) || 0), 'custom')
-                            }
+                            onChange={(e) => {
+                              const parsed = parseFloat(String(e.target.value || '').replace(',', '.'));
+                              saveCustomItemMarginPct(med.id, Math.max(0, Number.isFinite(parsed) ? parsed : 0), 'custom');
+                            }}
                             className="w-20 rounded-lg border border-emerald-200 px-2 py-1 text-right font-mono tabular-nums font-bold text-emerald-700"
                           />
                           <span className="text-xs font-bold text-emerald-600">%</span>
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          value={customSellPrices[med.id] ?? activeSell}
-                          onChange={(e) => saveCustomSellPrice(med.id, Number(e.target.value) || 0, cost, 'custom')}
-                          className="w-32 rounded-lg border-2 border-emerald-400 bg-emerald-50/30 px-2.5 py-1 text-right font-mono tabular-nums font-bold text-emerald-900"
-                        />
+                        <div className="inline-flex flex-col items-end gap-1">
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            value={customSellPrices[med.id] ?? activeSell}
+                            onChange={(e) => {
+                              const parsed = parseFloat(String(e.target.value || '').replace(',', '.'));
+                              saveCustomSellPrice(med.id, Number.isFinite(parsed) ? parsed : 0, cost, 'custom');
+                            }}
+                            className="w-32 rounded-lg border-2 border-emerald-400 bg-emerald-50/30 px-2.5 py-1 text-right font-mono tabular-nums font-bold text-emerald-900"
+                          />
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = customSellPrices[med.id] ?? activeSell;
+                                if (cur > 0) saveCustomSellPrice(med.id, Math.round(cur / 500) * 500, cost, 'custom');
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-800 text-[9px] font-bold"
+                              title="Bulatkan ke Rp 500 terdekat dan sesuaikan margin"
+                            >
+                              Bulat 500
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = customSellPrices[med.id] ?? activeSell;
+                                if (cur > 0) saveCustomSellPrice(med.id, Math.round(cur / 1000) * 1000, cost, 'custom');
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-800 text-[9px] font-bold"
+                              title="Bulatkan ke Rp 1.000 terdekat dan sesuaikan margin"
+                            >
+                              Bulat 1rb
+                            </button>
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   );
