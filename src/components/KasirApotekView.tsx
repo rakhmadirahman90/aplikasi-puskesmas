@@ -68,9 +68,7 @@ export default function KasirApotekView({
   onNotify
 }: KasirApotekViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'pos' | 'history' | 'pricebook'>('pos');
-  const [selectedUnitId, setSelectedUnitId] = useState<string>(
-    activeUnitId && activeUnitId !== 'gudang' ? activeUnitId : 'ruang_farmasi'
-  );
+  const selectedUnitId = 'ruang_farmasi';
 
   // Default Margin % for selling price over cost price (HNA)
   const [defaultMarginPct, setDefaultMarginPct] = useState<number>(() => {
@@ -663,20 +661,10 @@ export default function KasirApotekView({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <select
-                  value={selectedUnitId}
-                  onChange={(e) => setSelectedUnitId(e.target.value)}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-                  aria-label="Pilih lokasi stok kasir"
-                >
-                  {units
-                    .filter((u) => u.id === 'ruang_farmasi' || u.id === 'gudang' || u.type === 'apotek' || u.type === 'jejaring')
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        Stok: {u.name}
-                      </option>
-                    ))}
-                </select>
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 whitespace-nowrap">
+                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+                  Stok Aktif: Stok Apotek (FEFO)
+                </span>
                 <button
                   type="button"
                   onClick={() => setShowRxPickerModal(true)}

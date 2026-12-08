@@ -302,6 +302,33 @@ export default function LaporanView({
   // 1. LAPORAN STOK OPNAME PERSIDIAAN BULANAN
   const stokOpnameData = useMemo(() => {
     return medicines.map(med => {
+      if (isCommercialMode) {
+        const apotekStockObj = stocks['ruang_farmasi']?.[med.id];
+        const apotekQty = apotekStockObj?.total || 0;
+        let valueEstimation = 0;
+        let totalInBatches = 0;
+        if (apotekStockObj?.batches) {
+          apotekStockObj.batches.forEach(b => {
+            totalInBatches += b.quantity;
+            const price = b.price ?? GET_DRUG_PRICE(med.id);
+            valueEstimation += b.quantity * price;
+          });
+        }
+        const remQty = Math.max(0, apotekQty - totalInBatches);
+        valueEstimation += remQty * GET_DRUG_PRICE(med.id);
+
+        return {
+          id: med.id,
+          name: med.name,
+          unit: med.unit,
+          type: med.type,
+          group: med.group,
+          locations: { ruang_farmasi: apotekQty },
+          globalSum: apotekQty,
+          valueEstimation
+        };
+      }
+
       const locationsQty: { [unitId: string]: number } = {};
       let globalSum = 0;
 
@@ -338,7 +365,7 @@ export default function LaporanView({
         valueEstimation
       };
     });
-  }, [medicines, units, stocks]);
+  }, [medicines, units, stocks, isCommercialMode]);
 
   // Overall financial value sum
   const totalStockValuation = useMemo(() => {
@@ -430,27 +457,35 @@ export default function LaporanView({
       if (napzaGroupFilter === 'ALL') return med.isNarkotikaPsikotropika;
       return med.group === napzaGroupFilter;
     }).map(med => {
-      // Calculate starting balance model (stock + previous transactions if any)
-      const stokGudang = stocks['gudang']?.[med.id]?.total || 0;
+      const stokGudang = isCommercialMode ? 0 : (stocks['gudang']?.[med.id]?.total || 0);
       const stokApotek = stocks['ruang_farmasi']?.[med.id]?.total || 0;
       
       let totalUnitStok = 0;
-      units.filter(u => u.id !== 'gudang' && u.id !== 'ruang_farmasi').forEach(u => {
-        totalUnitStok += stocks[u.id]?.[med.id]?.total || 0;
-      });
+      if (!isCommercialMode) {
+        units.filter(u => u.id !== 'gudang' && u.id !== 'ruang_farmasi').forEach(u => {
+          totalUnitStok += stocks[u.id]?.[med.id]?.total || 0;
+        });
+      }
 
-      // Aggregate logged expenditure (Patient prescription or log usages)
       let totalUsage = 0;
       prescriptions.forEach(p => {
         (Array.isArray(p.items) ? p.items : []).forEach(i => {
           if (i.medicineId === med.id) totalUsage += i.qty;
         });
       });
-      usages.forEach(u => {
-        (Array.isArray(u.items) ? u.items : []).forEach(i => {
-          if (i.medicineId === med.id) totalUsage += i.qtyUsed;
+      if (!isCommercialMode) {
+        usages.forEach(u => {
+          (Array.isArray(u.items) ? u.items : []).forEach(i => {
+            if (i.medicineId === med.id) totalUsage += i.qtyUsed;
+          });
         });
-      });
+      } else {
+        posTransactions.filter(tx => tx.status === 'Lunas' && tx.deductStock).forEach(tx => {
+          (Array.isArray(tx.items) ? tx.items : []).forEach(i => {
+            if (i.medicineId === med.id) totalUsage += Number(i.qty || 0);
+          });
+        });
+      }
 
       return {
         id: med.id,
@@ -461,10 +496,10 @@ export default function LaporanView({
         stokApotek,
         totalUnitStok,
         totalUsage,
-        globalStock: stokGudang + stokApotek + totalUnitStok
+        globalStock: isCommercialMode ? stokApotek : stokGudang + stokApotek + totalUnitStok
       };
     });
-  }, [medicines, stocks, napzaGroupFilter, prescriptions, usages, units]);
+  }, [medicines, stocks, napzaGroupFilter, prescriptions, usages, posTransactions, units, isCommercialMode]);
 
 
   // 5. LAPORAN PEKERJAAN KEFARMASIAN
@@ -600,29 +635,42 @@ export default function LaporanView({
     const official=officialReportFor(type); if(official){exportOfficialExcel(official);showNotice('success','Laporan resmi September 2026 berhasil diekspor ke Excel sesuai format sumber.');return;}
     const currentDateStr = new Date().toISOString().split('T')[0];
     if (type === 'stok_opname') {
-      const filename = `Laporan_Stok_Opname_SIFP_${currentDateStr}.csv`;
-      const headers = [
-        'Sediaan Farmasi', 'Kategori', 'Satuan', 'Gudang', 'Apotek', 
-        'Pustu', 'IGD', 'LAB', 'Rawat Inap', 'Gizi', 'Poli TB', 
-        'VK Bersalin', 'Pos PTM', 'Total Global Sisa Stok', 'Estimasi Nilai Aset (Rp)'
-      ];
-      const rows = stokOpnameData.map(item => [
-        item.name,
-        item.group === 'narkotika' ? 'Narkotika' : item.group === 'psikotropika' ? 'Psikotropika' : item.type === 'generik' ? 'Generik' : 'Paten',
-        item.unit,
-        String(item.locations['gudang'] || 0),
-        String(item.locations['ruang_farmasi'] || 0),
-        String(item.locations['pustu'] || 0),
-        String(item.locations['igd'] || 0),
-        String(item.locations['lab'] || 0),
-        String(item.locations['ruang_perawatan'] || 0),
-        String(item.locations['poli_gizi'] || 0),
-        String(item.locations['poli_tb'] || 0),
-        String(item.locations['kamar_bersalin'] || 0),
-        String(item.locations['pos_ptm'] || 0),
-        String(item.globalSum),
-        String(item.valueEstimation)
-      ]);
+      const filename = `Laporan_Stok_Opname_${isCommercialMode ? 'Apotek' : 'SIFP'}_${currentDateStr}.csv`;
+      const headers = isCommercialMode
+        ? ['Sediaan Farmasi', 'Kategori', 'Satuan', 'Stok Apotek', 'Harga Modal / HNA (Rp)', 'Estimasi Nilai Aset (Rp)']
+        : [
+            'Sediaan Farmasi', 'Kategori', 'Satuan', 'Gudang', 'Apotek', 
+            'Pustu', 'IGD', 'LAB', 'Rawat Inap', 'Gizi', 'Poli TB', 
+            'VK Bersalin', 'Pos PTM', 'Total Global Sisa Stok', 'Estimasi Nilai Aset (Rp)'
+          ];
+      const rows = stokOpnameData.map(item =>
+        isCommercialMode
+          ? [
+              item.name,
+              item.group === 'narkotika' ? 'Narkotika' : item.group === 'psikotropika' ? 'Psikotropika' : item.type === 'generik' ? 'Generik' : 'Paten',
+              item.unit,
+              String(item.globalSum),
+              String(GET_DRUG_PRICE(item.id)),
+              String(item.valueEstimation)
+            ]
+          : [
+              item.name,
+              item.group === 'narkotika' ? 'Narkotika' : item.group === 'psikotropika' ? 'Psikotropika' : item.type === 'generik' ? 'Generik' : 'Paten',
+              item.unit,
+              String(item.locations['gudang'] || 0),
+              String(item.locations['ruang_farmasi'] || 0),
+              String(item.locations['pustu'] || 0),
+              String(item.locations['igd'] || 0),
+              String(item.locations['lab'] || 0),
+              String(item.locations['ruang_perawatan'] || 0),
+              String(item.locations['poli_gizi'] || 0),
+              String(item.locations['poli_tb'] || 0),
+              String(item.locations['kamar_bersalin'] || 0),
+              String(item.locations['pos_ptm'] || 0),
+              String(item.globalSum),
+              String(item.valueEstimation)
+            ]
+      );
       downloadCSVForExcel(filename, headers, rows);
     } else if (type === 'stok_mutasi') {
       const filename = `Laporan_Mutasi_Stok_SIFP_${currentDateStr}.csv`;
@@ -670,19 +718,29 @@ export default function LaporanView({
       ]);
       downloadCSVForExcel(filename, headers, rows);
     } else if (type === 'napza') {
-      const filename = `Laporan_Napza_SIFP_${currentDateStr}.csv`;
-      const headers = [
-        'Nama Sediaan', 'Golongan', 'Fisik Gudang Utama', 'Fisik Apotek', 'Stok Unit Lain', 'Total Pengeluaran (Resep+Unit)', 'Sisa Stok Gabungan'
-      ];
-      const rows = napzaData.map(item => [
-        item.name,
-        item.group.toUpperCase(),
-        String(item.stokGudang),
-        String(item.stokApotek),
-        String(item.totalUnitStok),
-        String(item.totalUsage),
-        String(item.globalStock)
-      ]);
+      const filename = `Laporan_Napza_${isCommercialMode ? 'Apotek' : 'SIFP'}_${currentDateStr}.csv`;
+      const headers = isCommercialMode
+        ? ['Nama Sediaan', 'Golongan', 'Stok Apotek', 'Total Pengeluaran (Resep & Kasir)', 'Sisa Stok Akhir']
+        : ['Nama Sediaan', 'Golongan', 'Fisik Gudang Utama', 'Fisik Apotek', 'Stok Unit Lain', 'Total Pengeluaran (Resep+Unit)', 'Sisa Stok Gabungan'];
+      const rows = napzaData.map(item =>
+        isCommercialMode
+          ? [
+              item.name,
+              item.group.toUpperCase(),
+              String(item.stokApotek),
+              String(item.totalUsage),
+              String(item.globalStock)
+            ]
+          : [
+              item.name,
+              item.group.toUpperCase(),
+              String(item.stokGudang),
+              String(item.stokApotek),
+              String(item.totalUnitStok),
+              String(item.totalUsage),
+              String(item.globalStock)
+            ]
+      );
       downloadCSVForExcel(filename, headers, rows);
     } else if (type === 'kefarmasian') {
       const filename = `Laporan_Beban_Kefarmasian_SIFP_${currentDateStr}.csv`;
@@ -730,21 +788,43 @@ export default function LaporanView({
     // Letterhead header
     doc.setFont("Helvetica", "bold");
     doc.setFontSize(14);
-    doc.text("PEMERINTAH KOTA PAREPARE", doc.internal.pageSize.getWidth() / 2, currentY, { align: 'center' });
+    doc.text(
+      isCommercialMode ? "SIM-APOTEK KOMERSIL" : "PEMERINTAH KOTA PAREPARE",
+      doc.internal.pageSize.getWidth() / 2,
+      currentY,
+      { align: 'center' }
+    );
     currentY += 6;
     
     doc.setFontSize(16);
-    doc.text("DINAS KESEHATAN KOTA PAREPARE", doc.internal.pageSize.getWidth() / 2, currentY, { align: 'center' });
+    doc.text(
+      isCommercialMode ? "SISTEM INFORMASI MANAJEMEN & KASIR APOTEK" : "DINAS KESEHATAN KOTA PAREPARE",
+      doc.internal.pageSize.getWidth() / 2,
+      currentY,
+      { align: 'center' }
+    );
     currentY += 6;
     
     doc.setFont("Helvetica", "normal");
     doc.setFontSize(10);
-    doc.text("UPTD PUSKESMAS PERINTIS PAREPARE", doc.internal.pageSize.getWidth() / 2, currentY, { align: 'center' });
+    doc.text(
+      isCommercialMode ? "MANAJEMEN PERSEDIAAN OBAT, KASIR POS & OMZET APOTEK" : "UPTD PUSKESMAS PERINTIS PAREPARE",
+      doc.internal.pageSize.getWidth() / 2,
+      currentY,
+      { align: 'center' }
+    );
     currentY += 4;
     
     doc.setFontSize(8);
     doc.setTextColor(110, 110, 110);
-    doc.text("Jl. Jend. Sudirman No. 12, Parepare, Sulawesi Selatan - Kode Pos 91122", doc.internal.pageSize.getWidth() / 2, currentY, { align: 'center' });
+    doc.text(
+      isCommercialMode
+        ? "Laporan Resmi Persediaan & Operasional Apotek Komersil"
+        : "Jl. Jend. Sudirman No. 12, Parepare, Sulawesi Selatan - Kode Pos 91122",
+      doc.internal.pageSize.getWidth() / 2,
+      currentY,
+      { align: 'center' }
+    );
     currentY += 5;
     
     // Horizontal line (kop surat)
@@ -764,7 +844,9 @@ export default function LaporanView({
     const dateTimeStr = new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' });
     
     if (type === 'stok_opname') {
-      titleStr = "LAPORAN FISIK STOK OPNAME SEDIAAN FARMASI";
+      titleStr = isCommercialMode
+        ? "LAPORAN SISA STOK & NILAI ASET PERSEDIAAN APOTEK"
+        : "LAPORAN FISIK STOK OPNAME SEDIAAN FARMASI";
       metaStr = `Total Estimasi Aset Sediaan: Rp ${totalStockValuation.toLocaleString('id-ID')}`;
     } else if (type === 'stok_mutasi') {
       titleStr = "LAPORAN RINGKASAN MUTASI & STOK SEDIAAN FARMASI";
@@ -806,91 +888,161 @@ export default function LaporanView({
     doc.setTextColor(30, 41, 59);
     
     if (type === 'stok_opname') {
-      // Landscape A4 width is 297mm. MarginX is 15mm. Printable width is 267mm.
-      const cols = [
-        { name: "Sediaan Farmasi", w: 57 },
-        { name: "Ktg", w: 14 },
-        { name: "Satuan", w: 15 },
-        { name: "Gudang", w: 15 },
-        { name: "Apotek", w: 15 },
-        { name: "Pustu", w: 13 },
-        { name: "IGD", w: 13 },
-        { name: "LAB", w: 13 },
-        { name: "R.Inap", w: 14 },
-        { name: "Gizi", w: 13 },
-        { name: "TB", w: 13 },
-        { name: "VK", w: 13 },
-        { name: "Pos", w: 13 },
-        { name: "STOK", w: 16 },
-        { name: "Valuasi (Rp)", w: 25 },
-      ];
-      
-      // Draw table header
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setFillColor(241, 245, 249);
-      doc.rect(marginX, currentY, 267, 8, "F");
-      
-      let curX = marginX;
-      cols.forEach(col => {
-        doc.rect(curX, currentY, col.w, 8);
-        doc.text(col.name, curX + 1.5, currentY + 5.5);
-        curX += col.w;
-      });
-      currentY += 8;
-      
-      // Rows
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(7.5);
-      stokOpnameData.forEach(item => {
-        if (currentY > doc.internal.pageSize.getHeight() - 35) {
-          doc.addPage();
-          currentY = 20;
-          doc.setFont("Helvetica", "bold");
-          doc.setFillColor(241, 245, 249);
-          doc.rect(marginX, currentY, 267, 8, "F");
-          curX = marginX;
-          cols.forEach(col => {
-            doc.rect(curX, currentY, col.w, 8);
-            doc.text(col.name, curX + 1.5, currentY + 5.5);
-            curX += col.w;
-          });
-          currentY += 8;
-          doc.setFont("Helvetica", "normal");
-        }
-        
-        let x = marginX;
-        doc.rect(x, currentY, cols[0].w, 7);
-        doc.text(item.name.substring(0, 31), x + 1.5, currentY + 4.5);
-        x += cols[0].w;
-        
-        doc.rect(x, currentY, cols[1].w, 7);
-        const ktg = item.group === 'narkotika' ? 'Nark' : item.group === 'psikotropika' ? 'Psik' : item.type === 'generik' ? 'Gen' : 'Pat';
-        doc.text(ktg, x + 1.5, currentY + 4.5);
-        x += cols[1].w;
-        
-        doc.rect(x, currentY, cols[2].w, 7);
-        doc.text(item.unit, x + 1.5, currentY + 4.5);
-        x += cols[2].w;
-        
-        const locKeys = ['gudang', 'ruang_farmasi', 'pustu', 'igd', 'lab', 'ruang_perawatan', 'poli_gizi', 'poli_tb', 'kamar_bersalin', 'pos_ptm'];
-        locKeys.forEach((key, idx) => {
-          doc.rect(x, currentY, cols[3 + idx].w, 7);
-          doc.text(String(item.locations[key] || 0), x + 1.5, currentY + 4.5);
-          x += cols[3 + idx].w;
-        });
-        
-        doc.rect(x, currentY, cols[13].w, 7);
+      if (isCommercialMode) {
+        const cols = [
+          { name: "Sediaan Farmasi / Barang Apotek", w: 110 },
+          { name: "Kategori", w: 28 },
+          { name: "Satuan", w: 24 },
+          { name: "Stok Apotek", w: 32 },
+          { name: "Harga Modal / HNA (Rp)", w: 35 },
+          { name: "Estimasi Nilai Aset (Rp)", w: 38 }
+        ];
         doc.setFont("Helvetica", "bold");
-        doc.text(String(item.globalSum), x + 1.5, currentY + 4.5);
-        x += cols[13].w;
-        
+        doc.setFontSize(8.5);
+        doc.setFillColor(241, 245, 249);
+        doc.rect(marginX, currentY, 267, 8, "F");
+        let curX = marginX;
+        cols.forEach(col => {
+          doc.rect(curX, currentY, col.w, 8);
+          doc.text(col.name, curX + 2, currentY + 5.5);
+          curX += col.w;
+        });
+        currentY += 8;
         doc.setFont("Helvetica", "normal");
-        doc.rect(x, currentY, cols[14].w, 7);
-        doc.text(item.valueEstimation.toLocaleString('id-ID'), x + 1.5, currentY + 4.5);
+        doc.setFontSize(8);
+        stokOpnameData.forEach(item => {
+          if (currentY > doc.internal.pageSize.getHeight() - 35) {
+            doc.addPage();
+            currentY = 20;
+            doc.setFont("Helvetica", "bold");
+            doc.setFillColor(241, 245, 249);
+            doc.rect(marginX, currentY, 267, 8, "F");
+            curX = marginX;
+            cols.forEach(col => {
+              doc.rect(curX, currentY, col.w, 8);
+              doc.text(col.name, curX + 2, currentY + 5.5);
+              curX += col.w;
+            });
+            currentY += 8;
+            doc.setFont("Helvetica", "normal");
+          }
+          let x = marginX;
+          doc.rect(x, currentY, cols[0].w, 7);
+          doc.text(item.name.substring(0, 55), x + 2, currentY + 4.5);
+          x += cols[0].w;
+
+          doc.rect(x, currentY, cols[1].w, 7);
+          const ktg = item.group === 'narkotika' ? 'Narkotika' : item.group === 'psikotropika' ? 'Psikotropika' : item.type === 'generik' ? 'Generik' : 'Paten';
+          doc.text(ktg, x + 2, currentY + 4.5);
+          x += cols[1].w;
+
+          doc.rect(x, currentY, cols[2].w, 7);
+          doc.text(item.unit, x + 2, currentY + 4.5);
+          x += cols[2].w;
+
+          doc.rect(x, currentY, cols[3].w, 7);
+          doc.setFont("Helvetica", "bold");
+          doc.text(String(item.globalSum), x + 2, currentY + 4.5);
+          doc.setFont("Helvetica", "normal");
+          x += cols[3].w;
+
+          doc.rect(x, currentY, cols[4].w, 7);
+          doc.text(GET_DRUG_PRICE(item.id).toLocaleString('id-ID'), x + 2, currentY + 4.5);
+          x += cols[4].w;
+
+          doc.rect(x, currentY, cols[5].w, 7);
+          doc.setFont("Helvetica", "bold");
+          doc.text(item.valueEstimation.toLocaleString('id-ID'), x + 2, currentY + 4.5);
+          doc.setFont("Helvetica", "normal");
+          currentY += 7;
+        });
+      } else {
+        // Landscape A4 width is 297mm. MarginX is 15mm. Printable width is 267mm.
+        const cols = [
+          { name: "Sediaan Farmasi", w: 57 },
+          { name: "Ktg", w: 14 },
+          { name: "Satuan", w: 15 },
+          { name: "Gudang", w: 15 },
+          { name: "Apotek", w: 15 },
+          { name: "Pustu", w: 13 },
+          { name: "IGD", w: 13 },
+          { name: "LAB", w: 13 },
+          { name: "R.Inap", w: 14 },
+          { name: "Gizi", w: 13 },
+          { name: "TB", w: 13 },
+          { name: "VK", w: 13 },
+          { name: "Pos", w: 13 },
+          { name: "STOK", w: 16 },
+          { name: "Valuasi (Rp)", w: 25 },
+        ];
         
-        currentY += 7;
-      });
+        // Draw table header
+        doc.setFont("Helvetica", "bold");
+        doc.setFontSize(8);
+        doc.setFillColor(241, 245, 249);
+        doc.rect(marginX, currentY, 267, 8, "F");
+        
+        let curX = marginX;
+        cols.forEach(col => {
+          doc.rect(curX, currentY, col.w, 8);
+          doc.text(col.name, curX + 1.5, currentY + 5.5);
+          curX += col.w;
+        });
+        currentY += 8;
+        
+        // Rows
+        doc.setFont("Helvetica", "normal");
+        doc.setFontSize(7.5);
+        stokOpnameData.forEach(item => {
+          if (currentY > doc.internal.pageSize.getHeight() - 35) {
+            doc.addPage();
+            currentY = 20;
+            doc.setFont("Helvetica", "bold");
+            doc.setFillColor(241, 245, 249);
+            doc.rect(marginX, currentY, 267, 8, "F");
+            curX = marginX;
+            cols.forEach(col => {
+              doc.rect(curX, currentY, col.w, 8);
+              doc.text(col.name, curX + 1.5, currentY + 5.5);
+              curX += col.w;
+            });
+            currentY += 8;
+            doc.setFont("Helvetica", "normal");
+          }
+          
+          let x = marginX;
+          doc.rect(x, currentY, cols[0].w, 7);
+          doc.text(item.name.substring(0, 31), x + 1.5, currentY + 4.5);
+          x += cols[0].w;
+          
+          doc.rect(x, currentY, cols[1].w, 7);
+          const ktg = item.group === 'narkotika' ? 'Nark' : item.group === 'psikotropika' ? 'Psik' : item.type === 'generik' ? 'Gen' : 'Pat';
+          doc.text(ktg, x + 1.5, currentY + 4.5);
+          x += cols[1].w;
+          
+          doc.rect(x, currentY, cols[2].w, 7);
+          doc.text(item.unit, x + 1.5, currentY + 4.5);
+          x += cols[2].w;
+          
+          const locKeys = ['gudang', 'ruang_farmasi', 'pustu', 'igd', 'lab', 'ruang_perawatan', 'poli_gizi', 'poli_tb', 'kamar_bersalin', 'pos_ptm'];
+          locKeys.forEach((key, idx) => {
+            doc.rect(x, currentY, cols[3 + idx].w, 7);
+            doc.text(String(item.locations[key] || 0), x + 1.5, currentY + 4.5);
+            x += cols[3 + idx].w;
+          });
+          
+          doc.rect(x, currentY, cols[13].w, 7);
+          doc.setFont("Helvetica", "bold");
+          doc.text(String(item.globalSum), x + 1.5, currentY + 4.5);
+          x += cols[13].w;
+          
+          doc.setFont("Helvetica", "normal");
+          doc.rect(x, currentY, cols[14].w, 7);
+          doc.text(item.valueEstimation.toLocaleString('id-ID'), x + 1.5, currentY + 4.5);
+          
+          currentY += 7;
+        });
+      }
       
     } else if (type === 'stok_mutasi') {
       const cols = [
@@ -1404,14 +1556,14 @@ export default function LaporanView({
           <div className="bg-emerald-500 rounded p-1 text-white">
             <FileText className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-emerald-800">Alur Ekosistem SIFP:</span>
+          <span className="font-semibold text-emerald-800">{isCommercialMode ? 'Alur Apotek Komersil:' : 'Alur Ekosistem SIFP:'}</span>
           <button
             onClick={() => onNavigateChange?.('dashboard')}
             className="text-emerald-700 hover:text-emerald-900 border border-emerald-200 hover:bg-emerald-100 px-2 py-0.5 rounded transition-colors flex items-center gap-1 font-semibold"
           >
             &larr; Pantau Dashboard Analitik
           </button>
-          <span className="text-emerald-600 font-medium break-words min-w-0">&rarr; <span className="font-bold underline decoration-emerald-300">Sistem Laporan Farmasi Terpadu</span></span>
+          <span className="text-emerald-600 font-medium break-words min-w-0">&rarr; <span className="font-bold underline decoration-emerald-300">{isCommercialMode ? 'Laporan Penjualan, Omzet & Stok Apotek' : 'Sistem Laporan Farmasi Terpadu'}</span></span>
         </div>
       </div>
 
@@ -1726,8 +1878,16 @@ export default function LaporanView({
           <div className="p-5 space-y-4" id="view-stok-opname-tab">
             <div className="flex flex-wrap justify-between items-center bg-slate-50 p-4 rounded-xl border border-slate-100 gap-4">
               <div>
-                <h3 className="font-bold text-slate-800 text-sm">Formulir Laporan Stok Opname Persediaan Kesehatan</h3>
-                <p className="text-xs text-slate-500">Memperlihatkan sisa stok fisik seluruh unit & gudang farmasi secara real-time</p>
+                <h3 className="font-bold text-slate-800 text-sm">
+                  {isCommercialMode
+                    ? 'Formulir Laporan Sisa Stok & Nilai Aset Persediaan Apotek'
+                    : 'Formulir Laporan Stok Opname Persediaan Kesehatan'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isCommercialMode
+                    ? 'Memperlihatkan sisa stok fisik Apotek beserta rincian batch FEFO, HNA/modal, dan harga jual secara real-time'
+                    : 'Memperlihatkan sisa stok fisik seluruh unit & gudang farmasi secara real-time'}
+                </p>
               </div>
               
               <div className="text-right">
@@ -1738,7 +1898,9 @@ export default function LaporanView({
 
             {/* Export Toolbar */}
             <div className="flex flex-wrap justify-between items-center bg-slate-50/50 p-3 rounded-xl border border-slate-150 gap-2 text-xs" id="export-bar-stok-opname">
-              <span className="text-slate-500 font-medium">Menu Ekspor Laporan Stok Opname SIFP:</span>
+              <span className="text-slate-500 font-medium">
+                {isCommercialMode ? 'Menu Ekspor Laporan Sisa Stok & Aset Apotek:' : 'Menu Ekspor Laporan Stok Opname SIFP:'}
+              </span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleExportExcel('stok_opname')}
@@ -1757,26 +1919,37 @@ export default function LaporanView({
 
             {/* Matrix table */}
             <div className="overflow-x-auto border border-slate-200 rounded-xl" id="opname-table-box">
-              <table className="w-full text-left border-collapse text-xs min-w-[1100px]">
+              <table className={`w-full text-left border-collapse text-xs ${isCommercialMode ? 'min-w-[760px]' : 'min-w-[1100px]'}`}>
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
-                    <th className="p-3 sticky left-0 bg-slate-50 z-10 w-44">Sediaan Farmasi</th>
-                    <th className="p-2 text-center bg-blue-50/40 text-blue-800 font-mono">Gudang</th>
-                    <th className="p-2 text-center bg-emerald-50/40 text-emerald-900 font-mono">Apotek</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">Pustu</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">IGD</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">LAB</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">Rawat Inap</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">Gizi</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">Poli TB</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">VK Bersalin</th>
-                    <th className="p-2 text-center text-slate-600 font-mono">Pos PTM</th>
-                    <th className="p-3 text-right bg-slate-100 text-slate-800 font-bold uppercase">Total Stok</th>
-                  </tr>
+                  {isCommercialMode ? (
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+                      <th className="p-3 sticky left-0 bg-slate-50 z-10">Sediaan Farmasi / Barang Apotek</th>
+                      <th className="p-3 text-center">Kategori</th>
+                      <th className="p-3 text-center">Satuan</th>
+                      <th className="p-3 text-center bg-emerald-50/40 text-emerald-900 font-mono">Stok Apotek</th>
+                      <th className="p-3 text-right font-mono">Harga Modal / HNA (Rp)</th>
+                      <th className="p-3 text-right bg-slate-100 text-slate-800 font-bold uppercase">Estimasi Nilai Aset (Rp)</th>
+                    </tr>
+                  ) : (
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+                      <th className="p-3 sticky left-0 bg-slate-50 z-10 w-44">Sediaan Farmasi</th>
+                      <th className="p-2 text-center bg-blue-50/40 text-blue-800 font-mono">Gudang</th>
+                      <th className="p-2 text-center bg-emerald-50/40 text-emerald-900 font-mono">Apotek</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">Pustu</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">IGD</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">LAB</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">Rawat Inap</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">Gizi</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">Poli TB</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">VK Bersalin</th>
+                      <th className="p-2 text-center text-slate-600 font-mono">Pos PTM</th>
+                      <th className="p-3 text-right bg-slate-100 text-slate-800 font-bold uppercase">Total Stok</th>
+                    </tr>
+                  )}
                 </thead>
                 <tbody className="divide-y divide-slate-150">
                   {stokOpnameData.map((item) => {
-                    const bStock = stocks['gudang']?.[item.id];
+                    const bStock = stocks[isCommercialMode ? 'ruang_farmasi' : 'gudang']?.[item.id];
                     const hasDifferentPrices = bStock && bStock.batches && bStock.batches.some((b, _, arr) => b.price && arr.some(x => x.price && x.price !== b.price));
                     const isExpanded = expandedDrugId === item.id;
 
@@ -1789,7 +1962,7 @@ export default function LaporanView({
                                 setExpandedDrugId(isExpanded ? null : item.id);
                               }
                             }}
-                            className={`p-3 font-semibold text-slate-800 sticky left-0 bg-white z-10 border-r border-slate-100 max-w-[180px] truncate cursor-pointer ${bStock && bStock.batches && bStock.batches.length > 0 ? 'hover:bg-slate-100' : ''}`}
+                            className={`p-3 font-semibold text-slate-800 sticky left-0 bg-white z-10 border-r border-slate-100 ${isCommercialMode ? 'max-w-[280px]' : 'max-w-[180px]'} truncate cursor-pointer ${bStock && bStock.batches && bStock.batches.length > 0 ? 'hover:bg-slate-100' : ''}`}
                           >
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <p className="truncate" title={item.name}>{item.name}</p>
@@ -1800,34 +1973,56 @@ export default function LaporanView({
                               )}
                               {bStock && bStock.batches && bStock.batches.length > 0 && (
                                 <span className="text-[9px] text-blue-600 font-bold hover:underline">
-                                  {isExpanded ? '▲ Sembunyikan' : '▼ Rincian'}
+                                  {isExpanded ? '▲ Sembunyikan' : '▼ Rincian Batch'}
                                 </span>
                               )}
                             </div>
                             <span className="text-[9px] text-slate-400">{item.unit} &bull; {item.group}</span>
                           </td>
-                          <td className="p-2 text-center font-bold text-blue-700 bg-blue-50/20">{item.locations['gudang'] || 0}</td>
-                          <td className="p-2 text-center font-bold text-emerald-700 bg-emerald-50/20">{item.locations['ruang_farmasi'] || 0}</td>
-                          <td className="p-2 text-center text-slate-700 font-medium">{item.locations['pustu'] || 0}</td>
-                          <td className="p-2 text-center text-slate-800 font-medium">{item.locations['igd'] || 0}</td>
-                          <td className="p-2 text-center text-slate-700 font-medium">{item.locations['lab'] || 0}</td>
-                          <td className="p-2 text-center text-slate-700 font-medium">{item.locations['ruang_perawatan'] || 0}</td>
-                          <td className="p-2 text-center text-slate-700 font-medium">{item.locations['poli_gizi'] || 0}</td>
-                          <td className="p-2 text-center text-slate-700 font-medium">{item.locations['poli_tb'] || 0}</td>
-                          <td className="p-2 text-center text-slate-700 font-medium">{item.locations['kamar_bersalin'] || 0}</td>
-                          <td className="p-2 text-center text-slate-700 font-medium">{item.locations['pos_ptm'] || 0}</td>
-                          <td className="p-3 text-right font-extrabold text-slate-900 bg-slate-100">
-                            {item.globalSum} <span className="text-[9px] font-normal text-slate-600">{item.unit}</span>
-                          </td>
+                          {isCommercialMode ? (
+                            <>
+                              <td className="p-3 text-center">
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                                  {item.group !== 'biasa' ? item.group : item.type}
+                                </span>
+                              </td>
+                              <td className="p-3 text-center text-slate-600 font-medium">{item.unit}</td>
+                              <td className="p-3 text-center font-extrabold text-emerald-700 bg-emerald-50/20 font-mono">
+                                {item.globalSum.toLocaleString('id-ID')} {item.unit}
+                              </td>
+                              <td className="p-3 text-right font-mono text-slate-700">
+                                Rp {GET_DRUG_PRICE(item.id).toLocaleString('id-ID')}
+                              </td>
+                              <td className="p-3 text-right font-extrabold text-slate-900 bg-slate-100 font-mono">
+                                Rp {item.valueEstimation.toLocaleString('id-ID')}
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td className="p-2 text-center font-bold text-blue-700 bg-blue-50/20">{item.locations['gudang'] || 0}</td>
+                              <td className="p-2 text-center font-bold text-emerald-700 bg-emerald-50/20">{item.locations['ruang_farmasi'] || 0}</td>
+                              <td className="p-2 text-center text-slate-700 font-medium">{item.locations['pustu'] || 0}</td>
+                              <td className="p-2 text-center text-slate-800 font-medium">{item.locations['igd'] || 0}</td>
+                              <td className="p-2 text-center text-slate-700 font-medium">{item.locations['lab'] || 0}</td>
+                              <td className="p-2 text-center text-slate-700 font-medium">{item.locations['ruang_perawatan'] || 0}</td>
+                              <td className="p-2 text-center text-slate-700 font-medium">{item.locations['poli_gizi'] || 0}</td>
+                              <td className="p-2 text-center text-slate-700 font-medium">{item.locations['poli_tb'] || 0}</td>
+                              <td className="p-2 text-center text-slate-700 font-medium">{item.locations['kamar_bersalin'] || 0}</td>
+                              <td className="p-2 text-center text-slate-700 font-medium">{item.locations['pos_ptm'] || 0}</td>
+                              <td className="p-3 text-right font-extrabold text-slate-900 bg-slate-100">
+                                {item.globalSum} <span className="text-[9px] font-normal text-slate-600">{item.unit}</span>
+                              </td>
+                            </>
+                          )}
                         </tr>
                         {isExpanded && bStock && bStock.batches && bStock.batches.length > 0 && (
                           <tr className="bg-slate-50/70 border-b border-dashed border-slate-200">
-                            <td colSpan={12} className="p-3">
+                            <td colSpan={isCommercialMode ? 6 : 12} className="p-3">
                               <div className="bg-white p-3.5 rounded-xl border border-dashed border-emerald-250 shadow-2xs max-w-4xl mx-auto space-y-3">
                                 <div className="flex justify-between items-center pb-2 border-b border-slate-100">
                                   <p className="font-bold text-slate-700 text-[11px] uppercase tracking-wide flex items-center gap-1.5">
                                     <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                                    Rincian Sisa Persediaan Gudang &amp; Harga Masuk Berbeda ({item.name}):
+                                    Rincian Sisa Persediaan {isCommercialMode ? 'Stok Apotek' : 'Gudang'} &amp; Batch FEFO ({item.name}):
                                   </p>
                                   <span className="text-[10px] text-slate-500 font-medium">Berdasarkan data penerimaan terverifikasi</span>
                                 </div>
@@ -1845,7 +2040,10 @@ export default function LaporanView({
                                         </div>
                                         <div className="text-right">
                                           <p className="font-bold text-slate-800">{batch.quantity.toLocaleString('id-ID')} <span className="text-[10px] text-slate-500 font-normal">{item.unit}</span></p>
-                                          <p className="text-[11px] text-emerald-700 font-extrabold mt-0.5">@ Rp {bPrice.toLocaleString('id-ID')}</p>
+                                          <p className="text-[11px] text-emerald-700 font-extrabold mt-0.5">HNA @ Rp {bPrice.toLocaleString('id-ID')}</p>
+                                          {batch.sellPrice != null && (
+                                            <p className="text-[10px] text-indigo-700 font-bold">Jual: Rp {Number(batch.sellPrice).toLocaleString('id-ID')}</p>
+                                          )}
                                         </div>
                                       </div>
                                     );
@@ -1867,7 +2065,9 @@ export default function LaporanView({
             </div>
 
             <div className="text-right text-[11px] text-slate-400 font-medium bg-slate-50 p-2.5 rounded-lg border border-slate-150">
-              * Data diatas diupdate real-time berdasarkan sediaan fisik akhir setelah dikurangi disposisi obat resep pasien & log unit.
+              {isCommercialMode
+                ? '* Data di atas diupdate real-time dari Stok Apotek setelah ditambah penerimaan PBF dan dikurangi penjualan Kasir POS, Resep Dokter, atau penyesuaian Stok Opname.'
+                : '* Data diatas diupdate real-time berdasarkan sediaan fisik akhir setelah dikurangi disposisi obat resep pasien & log unit.'}
             </div>
           </div>
         )}
@@ -2031,16 +2231,18 @@ export default function LaporanView({
               <div className="p-12 text-center text-slate-400">Tidak ada sediaan dalam klasifikasi Napza terpilih.</div>
             ) : (
               <div className="overflow-x-auto border border-slate-200 rounded-xl" id="napza-table-box">
-                <table className="w-full text-left border-collapse text-xs min-w-[850px]">
+                <table className="w-full text-left border-collapse text-xs min-w-[700px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
                       <th className="p-3">Nama Sediaan</th>
                       <th className="p-3">Golongan</th>
-                      <th className="p-3 text-center">Fisik Gudang Utama</th>
-                      <th className="p-3 text-center">Fisik Apotek</th>
-                      <th className="p-3 text-center">Stok Unit Lain</th>
-                      <th className="p-3 text-center bg-rose-50 text-rose-800">Total Pengeluaran (Resep+Unit)</th>
-                      <th className="p-3 text-right font-bold">Sisa Stok Gabungan</th>
+                      {!isCommercialMode && <th className="p-3 text-center">Fisik Gudang Utama</th>}
+                      <th className="p-3 text-center">{isCommercialMode ? 'Stok Apotek' : 'Fisik Apotek'}</th>
+                      {!isCommercialMode && <th className="p-3 text-center">Stok Unit Lain</th>}
+                      <th className="p-3 text-center bg-rose-50 text-rose-800">
+                        {isCommercialMode ? 'Total Pengeluaran (Resep & Kasir)' : 'Total Pengeluaran (Resep+Unit)'}
+                      </th>
+                      <th className="p-3 text-right font-bold">{isCommercialMode ? 'Sisa Stok Akhir' : 'Sisa Stok Gabungan'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-150">
@@ -2057,9 +2259,9 @@ export default function LaporanView({
                             {item.group}
                           </span>
                         </td>
-                        <td className="p-3 text-center font-bold text-slate-700">{item.stokGudang}</td>
+                        {!isCommercialMode && <td className="p-3 text-center font-bold text-slate-700">{item.stokGudang}</td>}
                         <td className="p-3 text-center font-bold text-slate-700">{item.stokApotek}</td>
-                        <td className="p-3 text-center text-slate-500">{item.totalUnitStok}</td>
+                        {!isCommercialMode && <td className="p-3 text-center text-slate-500">{item.totalUnitStok}</td>}
                         <td className="p-3 text-center bg-rose-50/40 text-rose-700 font-extrabold">{item.totalUsage} {item.unit}</td>
                         <td className="p-3 text-right font-extrabold text-slate-900">{item.globalStock} {item.unit}</td>
                       </tr>

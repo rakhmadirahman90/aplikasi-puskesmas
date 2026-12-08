@@ -445,30 +445,9 @@ export default function LiveStockOpnameView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-slate-600">Lokasi Stok Opname:</span>
-            <div className="inline-flex rounded-xl bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => setTargetUnit('ruang_farmasi')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                  targetUnit === 'ruang_farmasi'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                🏪 Etalase Apotek (Stok Penjualan Aktif)
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetUnit('gudang')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                  targetUnit === 'gudang'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                📦 Gudang Cadangan Apotek
-              </button>
-            </div>
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold shadow-xs">
+              🏪 Stok Apotek (Etalase & Penyimpanan Apotek)
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

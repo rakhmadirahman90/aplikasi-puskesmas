@@ -278,38 +278,182 @@ function notifyAllLocalSubscribers() {
   });
 }
 
+export function isCommercialFacilityMode(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    const mode =
+      window.localStorage.getItem('sifp_facility_mode_v1') ||
+      window.localStorage.getItem('sifp_facility_mode');
+    if (mode === 'apotek_komersil') return true;
+    if (mode === 'puskesmas') return false;
+    const rawSystem = window.localStorage.getItem(LOCAL_PREFIX + 'system');
+    if (rawSystem) {
+      const parsed = JSON.parse(rawSystem);
+      if (parsed?.facilityMode === 'apotek_komersil') return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+const COMMERCIAL_ISOLATED_COLLECTIONS = new Set([
+  'units',
+  'stocks',
+  'receipts',
+  'ampras',
+  'prescriptions',
+  'usages',
+  'disposals'
+]);
+
+function resolveStorageCollectionName(collectionName: string): string {
+  if (isCommercialFacilityMode() && COMMERCIAL_ISOLATED_COLLECTIONS.has(collectionName)) {
+    return `${collectionName}_apotek_komersil`;
+  }
+  return collectionName;
+}
+
+const INITIAL_APOTEK_UNITS = [
+  {
+    id: 'ruang_farmasi',
+    name: 'Stok Apotek (Etalase & Penyimpanan)',
+    type: 'apotek',
+    description: 'Stok Utama Apotek Komersil (Kasir POS, Layanan Resep & Stok Opname)',
+    manager: 'apt. Penanggung Jawab Apotek, S.Farm'
+  }
+];
+
+function buildInitialCommercialStocks(): Record<string, any> {
+  const baseHydrated = ensureStockBatchesHydrated(INITIAL_STOCKS);
+  const apotekStock: Record<string, any> = JSON.parse(
+    JSON.stringify(baseHydrated.ruang_farmasi || {})
+  );
+  return {
+    ruang_farmasi: apotekStock
+  };
+}
+
+function buildInitialCommercialReceipts(): any[] {
+  return INITIAL_RECEIPTS.map((r: any) => ({
+    ...r,
+    sourceType: r.sourceType === 'Dinas Kesehatan' ? 'PBF' : r.sourceType,
+    documentType: r.documentType === 'BAP' ? 'Faktur' : r.documentType,
+    verifiedByGudang: true,
+    verifiedByAPJ: true
+  }));
+}
+
+function buildInitialCommercialPrescriptions(): any[] {
+  return INITIAL_PRESCRIPTIONS.map((rx: any) => ({
+    ...rx,
+    type: 'Resep Dokter Apotek',
+    paymentType: 'Umum'
+  }));
+}
+
+function buildInitialCommercialDisposals(): any[] {
+  return INITIAL_DISPOSALS.map((d: any) => ({
+    ...d,
+    recipientName:
+      d.recipientName && d.recipientName.toLowerCase().includes('dinkes')
+        ? 'Distributor PBF Resmi'
+        : d.recipientName
+  }));
+}
+
+export function notifyFacilityModeChanged() {
+  ensureIntegratedSeedData();
+  notifyAllLocalSubscribers();
+}
+
 // Ensure initial demo data & hydrated batches are present on first upgrade
 function ensureIntegratedSeedData() {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     const seededKey = LOCAL_PREFIX + 'integrated_seed_v3';
-    if (localStorage.getItem(seededKey) === '1') return;
+    if (localStorage.getItem(seededKey) !== '1') {
+      const currentStocks = getLocalCollection('stocks', INITIAL_STOCKS);
+      const hydratedStocks = ensureStockBatchesHydrated(currentStocks);
+      localStorage.setItem(LOCAL_PREFIX + 'stocks', JSON.stringify(hydratedStocks));
 
-    const currentStocks = getLocalCollection('stocks', INITIAL_STOCKS);
-    const hydratedStocks = ensureStockBatchesHydrated(currentStocks);
-    localStorage.setItem(LOCAL_PREFIX + 'stocks', JSON.stringify(hydratedStocks));
+      const currentDisposals = getLocalCollection<any[]>('disposals', INITIAL_DISPOSALS);
+      if (!currentDisposals || currentDisposals.length === 0) {
+        localStorage.setItem(LOCAL_PREFIX + 'disposals', JSON.stringify(INITIAL_DISPOSALS));
+      }
 
-    const currentDisposals = getLocalCollection<any[]>('disposals', INITIAL_DISPOSALS);
-    if (!currentDisposals || currentDisposals.length === 0) {
-      localStorage.setItem(LOCAL_PREFIX + 'disposals', JSON.stringify(INITIAL_DISPOSALS));
+      const currentPosSales = getLocalCollection<any[]>('pos_sales', INITIAL_POS_TRANSACTIONS);
+      if (!currentPosSales || currentPosSales.length === 0) {
+        localStorage.setItem(LOCAL_PREFIX + 'pos_sales', JSON.stringify(INITIAL_POS_TRANSACTIONS));
+      }
+
+      const currentOpening = getLocalCollection<any[]>('opening_reconciliations', INITIAL_OPENING_RECONCILIATIONS);
+      if (!currentOpening || currentOpening.length === 0) {
+        localStorage.setItem(LOCAL_PREFIX + 'opening_reconciliations', JSON.stringify(INITIAL_OPENING_RECONCILIATIONS));
+      }
+
+      const currentPatients = getLocalCollection<any[]>('patient_imports', INITIAL_PATIENT_IMPORTS);
+      if (!currentPatients || currentPatients.length === 0) {
+        localStorage.setItem(LOCAL_PREFIX + 'patient_imports', JSON.stringify(INITIAL_PATIENT_IMPORTS));
+      }
+
+      localStorage.setItem(seededKey, '1');
     }
 
-    const currentPosSales = getLocalCollection<any[]>('pos_sales', INITIAL_POS_TRANSACTIONS);
-    if (!currentPosSales || currentPosSales.length === 0) {
-      localStorage.setItem(LOCAL_PREFIX + 'pos_sales', JSON.stringify(INITIAL_POS_TRANSACTIONS));
-    }
+    // Seed isolated Apotek Komersil store so Apotek stock never mixes with Puskesmas units (Pustu, IGD, Pos PTM, etc.)
+    const commercialSeedKey = LOCAL_PREFIX + 'commercial_isolated_seed_v2';
+    if (localStorage.getItem(commercialSeedKey) !== '1') {
+      localStorage.setItem(LOCAL_PREFIX + 'units_apotek_komersil', JSON.stringify(INITIAL_APOTEK_UNITS));
 
-    const currentOpening = getLocalCollection<any[]>('opening_reconciliations', INITIAL_OPENING_RECONCILIATIONS);
-    if (!currentOpening || currentOpening.length === 0) {
-      localStorage.setItem(LOCAL_PREFIX + 'opening_reconciliations', JSON.stringify(INITIAL_OPENING_RECONCILIATIONS));
-    }
+      const initialApotekStocks = buildInitialCommercialStocks();
+      const existingReceipts = getLocalCollection<any[]>('receipts', INITIAL_RECEIPTS);
+      const initialReceiptIds = new Set(INITIAL_RECEIPTS.map((r: any) => r.id));
+      const userAddedReceipts = existingReceipts.filter((r: any) => r && !initialReceiptIds.has(r.id));
 
-    const currentPatients = getLocalCollection<any[]>('patient_imports', INITIAL_PATIENT_IMPORTS);
-    if (!currentPatients || currentPatients.length === 0) {
-      localStorage.setItem(LOCAL_PREFIX + 'patient_imports', JSON.stringify(INITIAL_PATIENT_IMPORTS));
-    }
+      for (const rec of userAddedReceipts) {
+        for (const item of rec.items || []) {
+          restoreUnitStock(
+            initialApotekStocks,
+            'ruang_farmasi',
+            item.medicineId,
+            Number(item.quantity || 0),
+            {
+              batchNo: item.batchNo,
+              expDate: item.expDate,
+              source: item.source || 'PBF',
+              price: item.price != null ? Number(item.price) : undefined,
+              marginPct: item.marginPct != null ? Number(item.marginPct) : undefined,
+              sellPrice: item.sellPrice != null ? Number(item.sellPrice) : undefined,
+              marginProfile: item.marginProfile
+            }
+          );
+        }
+      }
 
-    localStorage.setItem(seededKey, '1');
+      localStorage.setItem(LOCAL_PREFIX + 'stocks_apotek_komersil', JSON.stringify(initialApotekStocks));
+
+      const migratedCommercialReceipts = [
+        ...userAddedReceipts.map((r: any) => ({
+          ...r,
+          verifiedByGudang: true,
+          verifiedByAPJ: true,
+          apjName: r.apjName || r.gudangOfficer || 'apt. Penanggung Jawab Apotek, S.Farm'
+        })),
+        ...buildInitialCommercialReceipts()
+      ];
+      localStorage.setItem(LOCAL_PREFIX + 'receipts_apotek_komersil', JSON.stringify(migratedCommercialReceipts));
+      localStorage.setItem(LOCAL_PREFIX + 'ampras_apotek_komersil', JSON.stringify([]));
+      localStorage.setItem(LOCAL_PREFIX + 'usages_apotek_komersil', JSON.stringify([]));
+      localStorage.setItem(
+        LOCAL_PREFIX + 'prescriptions_apotek_komersil',
+        JSON.stringify(buildInitialCommercialPrescriptions())
+      );
+      localStorage.setItem(
+        LOCAL_PREFIX + 'disposals_apotek_komersil',
+        JSON.stringify(buildInitialCommercialDisposals())
+      );
+      localStorage.setItem(commercialSeedKey, '1');
+    }
   } catch {
     // ignore storage errors
   }
@@ -317,8 +461,29 @@ function ensureIntegratedSeedData() {
 
 ensureIntegratedSeedData();
 
+function getModeAwareCollection<T>(logicalName: string, puskesmasFallback: T, commercialFallback?: T): T {
+  const commercial = isCommercialFacilityMode();
+  const storageKey = resolveStorageCollectionName(logicalName);
+  const fallback = commercial && commercialFallback !== undefined ? commercialFallback : puskesmasFallback;
+  return getLocalCollection<T>(storageKey, fallback);
+}
+
+function setModeAwareCollection(logicalName: string, value: any) {
+  const storageKey = resolveStorageCollectionName(logicalName);
+  try {
+    localStorage.setItem(LOCAL_PREFIX + storageKey, JSON.stringify(value));
+  } catch {
+    // ignore quota errors
+  }
+  notifyLocalSubscribers(logicalName);
+}
+
 function loadLocal(name: string): Array<{ id: string; data: () => any }> {
+  const commercial = isCommercialFacilityMode();
   if (name === 'units') {
+    if (commercial) {
+      return INITIAL_APOTEK_UNITS.map((r: any) => ({ id: r.id, data: () => r }));
+    }
     const rows = getLocalCollection('units', INITIAL_UNITS);
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
@@ -338,36 +503,45 @@ function loadLocal(name: string): Array<{ id: string; data: () => any }> {
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
   if (name === 'stocks') {
+    if (commercial) {
+      const rawCommercial = getModeAwareCollection('stocks', INITIAL_STOCKS, buildInitialCommercialStocks());
+      const apotekOnlyStore = ensureStockBatchesHydrated({
+        ruang_farmasi: rawCommercial?.ruang_farmasi || buildInitialCommercialStocks().ruang_farmasi
+      });
+      return [{ id: 'ruang_farmasi', data: () => apotekOnlyStore.ruang_farmasi }];
+    }
     const rawStore = getLocalCollection('stocks', INITIAL_STOCKS);
     const store = ensureStockBatchesHydrated(rawStore);
     return Object.entries(store).map(([id, data]) => ({ id, data: () => data }));
   }
   if (name === 'receipts') {
-    const rows = getLocalCollection('receipts', INITIAL_RECEIPTS);
+    const rows = getModeAwareCollection('receipts', INITIAL_RECEIPTS, buildInitialCommercialReceipts());
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
   if (name === 'ampras') {
+    if (commercial) return [];
     const rows = getLocalCollection('ampras', INITIAL_AMPRAS);
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
   if (name === 'prescriptions') {
-    const rows = getLocalCollection('prescriptions', INITIAL_PRESCRIPTIONS);
+    const rows = getModeAwareCollection('prescriptions', INITIAL_PRESCRIPTIONS, buildInitialCommercialPrescriptions());
     return rows.map((r: any) => ({
       id: r.id,
       data: () => ({
         ...r,
-        paymentType: r.paymentType || r.payment_type || 'JKN',
+        paymentType: r.paymentType || r.payment_type || (commercial ? 'Umum' : 'JKN'),
         counseling: Boolean(r.counseling),
         drugInformation: r.drugInformation !== false
       })
     }));
   }
   if (name === 'usages') {
+    if (commercial) return [];
     const rows = getLocalCollection('usages', INITIAL_USAGES);
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
   if (name === 'disposals') {
-    const rows = getLocalCollection('disposals', INITIAL_DISPOSALS);
+    const rows = getModeAwareCollection('disposals', INITIAL_DISPOSALS, buildInitialCommercialDisposals());
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
   if (name === 'pos_sales') {
@@ -387,58 +561,73 @@ function loadLocal(name: string): Array<{ id: string; data: () => any }> {
 }
 
 function saveLocalDoc(ref: DocRef, data: any) {
+  const commercial = isCommercialFacilityMode();
   if (ref.collection === 'system') {
     const current = getLocalCollection('system', {});
     setLocalCollection('system', { ...current, ...(data || {}) });
     return;
   }
   if (ref.collection === 'stocks') {
+    if (commercial) {
+      const current = ensureStockBatchesHydrated(
+        getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
+      );
+      const targetUnitId = 'ruang_farmasi';
+      current[targetUnitId] = data;
+      setModeAwareCollection('stocks', { ruang_farmasi: current[targetUnitId] });
+      return;
+    }
     const current = ensureStockBatchesHydrated(getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS));
     current[ref.id] = data;
     setLocalCollection('stocks', ensureStockBatchesHydrated({ ...current }));
     return;
   }
   const defaultsMap: Record<string, any[]> = {
-    units: INITIAL_UNITS,
+    units: commercial ? INITIAL_APOTEK_UNITS : INITIAL_UNITS,
     medicines: INITIAL_MEDICINES,
     users: INITIAL_USERS,
-    receipts: INITIAL_RECEIPTS,
-    ampras: INITIAL_AMPRAS,
-    prescriptions: INITIAL_PRESCRIPTIONS,
-    usages: INITIAL_USAGES,
-    disposals: INITIAL_DISPOSALS,
+    receipts: commercial ? buildInitialCommercialReceipts() : INITIAL_RECEIPTS,
+    ampras: commercial ? [] : INITIAL_AMPRAS,
+    prescriptions: commercial ? buildInitialCommercialPrescriptions() : INITIAL_PRESCRIPTIONS,
+    usages: commercial ? [] : INITIAL_USAGES,
+    disposals: commercial ? buildInitialCommercialDisposals() : INITIAL_DISPOSALS,
     pos_sales: INITIAL_POS_TRANSACTIONS
   };
-  const list = [...getLocalCollection<any[]>(ref.collection, defaultsMap[ref.collection] || [])];
+  const list = [...getModeAwareCollection<any[]>(ref.collection, defaultsMap[ref.collection] || [], defaultsMap[ref.collection] || [])];
   const idx = list.findIndex((x: any) => x.id === ref.id);
   const record = { ...data, id: ref.id };
   if (idx >= 0) list[idx] = record;
   else list.unshift(record);
-  setLocalCollection(ref.collection, list);
+  setModeAwareCollection(ref.collection, list);
 }
 
 function deleteLocalDoc(ref: DocRef) {
+  const commercial = isCommercialFacilityMode();
   if (ref.collection === 'stocks') {
-    const current = { ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS) };
+    const current = {
+      ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
+    };
     delete current[ref.id];
-    setLocalCollection('stocks', current);
+    setModeAwareCollection('stocks', current);
     return;
   }
   const defaultsMap: Record<string, any[]> = {
-    units: INITIAL_UNITS,
+    units: commercial ? INITIAL_APOTEK_UNITS : INITIAL_UNITS,
     medicines: INITIAL_MEDICINES,
     users: INITIAL_USERS,
-    receipts: INITIAL_RECEIPTS,
-    ampras: INITIAL_AMPRAS,
-    prescriptions: INITIAL_PRESCRIPTIONS,
-    usages: INITIAL_USAGES,
-    disposals: INITIAL_DISPOSALS,
+    receipts: commercial ? buildInitialCommercialReceipts() : INITIAL_RECEIPTS,
+    ampras: commercial ? [] : INITIAL_AMPRAS,
+    prescriptions: commercial ? buildInitialCommercialPrescriptions() : INITIAL_PRESCRIPTIONS,
+    usages: commercial ? [] : INITIAL_USAGES,
+    disposals: commercial ? buildInitialCommercialDisposals() : INITIAL_DISPOSALS,
     pos_sales: INITIAL_POS_TRANSACTIONS
   };
-  const list = getLocalCollection<any[]>(ref.collection, defaultsMap[ref.collection] || []).filter(
-    (x: any) => x.id !== ref.id
-  );
-  setLocalCollection(ref.collection, list);
+  const list = getModeAwareCollection<any[]>(
+    ref.collection,
+    defaultsMap[ref.collection] || [],
+    defaultsMap[ref.collection] || []
+  ).filter((x: any) => x.id !== ref.id);
+  setModeAwareCollection(ref.collection, list);
 }
 
 // Helper for FEFO deduction from a unit's medicine stock
@@ -526,6 +715,7 @@ function restoreUnitStock(
 // Local RPC handler for offline atomic operations
 async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: any; error: any }> {
   try {
+    const commercial = isCommercialFacilityMode();
     if (fnName === 'list_transaction_reversals') {
       const reversals = getLocalCollection<any[]>('reversals', []);
       return { data: reversals, error: null };
@@ -598,7 +788,9 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
       return { data: { ok: true }, error: null };
     }
     if (fnName === 'verify_receipt_atomic') {
-      const receipts = [...getLocalCollection<any[]>('receipts', INITIAL_RECEIPTS)];
+      const receipts = [
+        ...getModeAwareCollection<any[]>('receipts', INITIAL_RECEIPTS, buildInitialCommercialReceipts())
+      ];
       const idx = receipts.findIndex((r) => r.id === args.p_receipt_id);
       if (idx >= 0) {
         const target = {
@@ -607,34 +799,27 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
           apjName: args.p_apj_name || 'apt. Penanggung Jawab, S.Farm'
         };
         receipts[idx] = target;
-        setLocalCollection('receipts', receipts);
+        setModeAwareCollection('receipts', receipts);
 
         const stocks = ensureStockBatchesHydrated({
-          ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS)
+          ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
         });
-        stocks.gudang = { ...(stocks.gudang || {}) };
-        stocks.ruang_farmasi = { ...(stocks.ruang_farmasi || {}) };
-        const isCommercialMode =
-          typeof window !== 'undefined' &&
-          window.localStorage.getItem('sifp_facility_mode_v1') === 'apotek_komersil';
+        const targetUnit = commercial ? 'ruang_farmasi' : 'gudang';
+        stocks[targetUnit] = { ...(stocks[targetUnit] || {}) };
 
         for (const item of target.items || []) {
           const batchPayload = {
             batchNo: item.batchNo,
             expDate: item.expDate,
-            source: item.source || 'DAK',
+            source: item.source || (commercial ? 'PBF' : 'DAK'),
             price: item.price != null ? Number(item.price) : undefined,
             marginPct: item.marginPct != null ? Number(item.marginPct) : undefined,
             sellPrice: item.sellPrice != null ? Number(item.sellPrice) : undefined,
             marginProfile: item.marginProfile
           };
-          restoreUnitStock(stocks, 'gudang', item.medicineId, Number(item.quantity || 0), batchPayload);
-          // In Apotek Komersil mode (no Ampra Unit step), also make received stock directly available in ruang_farmasi for POS & Resep
-          if (isCommercialMode) {
-            restoreUnitStock(stocks, 'ruang_farmasi', item.medicineId, Number(item.quantity || 0), batchPayload);
-          }
+          restoreUnitStock(stocks, targetUnit, item.medicineId, Number(item.quantity || 0), batchPayload);
         }
-        setLocalCollection('stocks', stocks);
+        setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
       }
       return { data: { ok: true }, error: null };
     }
@@ -692,12 +877,12 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
       const rx = args.p_payload;
       saveLocalDoc({ type: 'document', collection: 'prescriptions', id: rx.id }, rx);
       const stocks = ensureStockBatchesHydrated({
-        ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS)
+        ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
       });
       for (const item of rx.items || []) {
         deductUnitStockFefo(stocks, 'ruang_farmasi', item.medicineId, Number(item.qty || 0));
       }
-      setLocalCollection('stocks', stocks);
+      setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
       return { data: { ok: true }, error: null };
     }
     if (fnName === 'process_daily_usage') {
@@ -718,12 +903,13 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
       saveLocalDoc({ type: 'document', collection: 'disposals', id: disp.id }, disp);
       if (disp.isApprovedAPJ) {
         const stocks = ensureStockBatchesHydrated({
-          ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS)
+          ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
         });
+        const targetUnit = commercial ? 'ruang_farmasi' : 'gudang';
         for (const item of disp.items || []) {
-          deductUnitStockFefo(stocks, 'gudang', item.medicineId, Number(item.qty || 0), item.batchNo);
+          deductUnitStockFefo(stocks, targetUnit, item.medicineId, Number(item.qty || 0), item.batchNo);
         }
-        setLocalCollection('stocks', stocks);
+        setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
       }
       return { data: { ok: true }, error: null };
     }
@@ -732,13 +918,13 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
       saveLocalDoc({ type: 'document', collection: 'pos_sales', id: tx.id }, tx);
       if (tx.deductStock) {
         const stocks = ensureStockBatchesHydrated({
-          ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS)
+          ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
         });
-        const uId = tx.unitId || 'ruang_farmasi';
+        const uId = commercial ? 'ruang_farmasi' : tx.unitId || 'ruang_farmasi';
         for (const item of tx.items || []) {
           deductUnitStockFefo(stocks, uId, item.medicineId, Number(item.qty || 0));
         }
-        setLocalCollection('stocks', stocks);
+        setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
       }
       return { data: { ok: true }, error: null };
     }
@@ -756,13 +942,13 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
 
         if (target.deductStock) {
           const stocks = ensureStockBatchesHydrated({
-            ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS)
+            ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
           });
-          const uId = target.unitId || 'ruang_farmasi';
+          const uId = commercial ? 'ruang_farmasi' : target.unitId || 'ruang_farmasi';
           for (const item of target.items || []) {
             restoreUnitStock(stocks, uId, item.medicineId, Number(item.qty || 0));
           }
-          setLocalCollection('stocks', stocks);
+          setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
         }
       }
       return { data: { ok: true }, error: null };
@@ -784,16 +970,21 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
         setLocalCollection('reversals', reversals);
 
         const stocks = ensureStockBatchesHydrated({
-          ...getLocalCollection<Record<string, any>>('stocks', INITIAL_STOCKS)
+          ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
         });
+        const primaryStockUnit = commercial ? 'ruang_farmasi' : 'gudang';
         if (kind === 'receipt') {
-          const rec = getLocalCollection<any[]>('receipts', INITIAL_RECEIPTS).find((x) => x.id === txId);
+          const rec = getModeAwareCollection<any[]>(
+            'receipts',
+            INITIAL_RECEIPTS,
+            buildInitialCommercialReceipts()
+          ).find((x) => x.id === txId);
           if (rec?.verifiedByAPJ) {
             for (const item of rec.items || []) {
-              deductUnitStockFefo(stocks, 'gudang', item.medicineId, Number(item.quantity || 0), item.batchNo);
+              deductUnitStockFefo(stocks, primaryStockUnit, item.medicineId, Number(item.quantity || 0), item.batchNo);
             }
           }
-        } else if (kind === 'ampra') {
+        } else if (kind === 'ampra' && !commercial) {
           const amp = getLocalCollection<any[]>('ampras', INITIAL_AMPRAS).find((x) => x.id === txId);
           if (amp?.status === 'Selesai') {
             for (const item of amp.items || []) {
@@ -803,13 +994,17 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
             }
           }
         } else if (kind === 'prescription') {
-          const rx = getLocalCollection<any[]>('prescriptions', INITIAL_PRESCRIPTIONS).find((x) => x.id === txId);
+          const rx = getModeAwareCollection<any[]>(
+            'prescriptions',
+            INITIAL_PRESCRIPTIONS,
+            buildInitialCommercialPrescriptions()
+          ).find((x) => x.id === txId);
           if (rx) {
             for (const item of rx.items || []) {
               restoreUnitStock(stocks, 'ruang_farmasi', item.medicineId, Number(item.qty || 0));
             }
           }
-        } else if (kind === 'usage') {
+        } else if (kind === 'usage' && !commercial) {
           const usg = getLocalCollection<any[]>('usages', INITIAL_USAGES).find((x) => x.id === txId);
           if (usg) {
             for (const item of usg.items || []) {
@@ -817,14 +1012,20 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
             }
           }
         } else if (kind === 'disposal') {
-          const dsp = getLocalCollection<any[]>('disposals', INITIAL_DISPOSALS).find((x) => x.id === txId);
+          const dsp = getModeAwareCollection<any[]>(
+            'disposals',
+            INITIAL_DISPOSALS,
+            buildInitialCommercialDisposals()
+          ).find((x) => x.id === txId);
           if (dsp?.isApprovedAPJ) {
             for (const item of dsp.items || []) {
-              restoreUnitStock(stocks, 'gudang', item.medicineId, Number(item.qty || 0), { batchNo: item.batchNo });
+              restoreUnitStock(stocks, primaryStockUnit, item.medicineId, Number(item.qty || 0), {
+                batchNo: item.batchNo
+              });
             }
           }
         }
-        setLocalCollection('stocks', stocks);
+        setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
       }
       return { data: { ok: true }, error: null };
     }
@@ -834,13 +1035,18 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
   }
 }
 
-// Wrap supabase client so `.rpc()` automatically falls back to local storage when offline
+// Wrap supabase client so `.rpc()` automatically falls back to local storage when offline or in Apotek Komersil mode
 export const supabase = rawSupabase
   ? new Proxy(rawSupabase, {
       get(target, prop, receiver) {
         if (prop === 'rpc') {
           return async (fnName: string, args?: any) => {
-            if (isSupabaseOffline || fnName === 'process_pos_sale' || fnName === 'void_pos_sale') {
+            if (
+              isSupabaseOffline ||
+              isCommercialFacilityMode() ||
+              fnName === 'process_pos_sale' ||
+              fnName === 'void_pos_sale'
+            ) {
               return handleLocalRpc(fnName, args);
             }
             try {
@@ -905,7 +1111,7 @@ function stockStore(balances: any[], batches: any[]) {
 }
 
 async function load(name: string) {
-  if (isSupabaseOffline || !rawSupabase) {
+  if (isSupabaseOffline || !rawSupabase || (isCommercialFacilityMode() && COMMERCIAL_ISOLATED_COLLECTIONS.has(name))) {
     return loadLocal(name);
   }
   try {
@@ -1243,7 +1449,7 @@ async function saveCompound(name: string, id: string, data: any) {
 }
 
 export async function setDoc(ref: DocRef, data: any) {
-  if (isSupabaseOffline || !rawSupabase) {
+  if (isSupabaseOffline || !rawSupabase || (isCommercialFacilityMode() && COMMERCIAL_ISOLATED_COLLECTIONS.has(ref.collection))) {
     saveLocalDoc(ref, data);
     return;
   }
@@ -1334,7 +1540,7 @@ export async function setDoc(ref: DocRef, data: any) {
 }
 
 export async function deleteDoc(ref: DocRef) {
-  if (isSupabaseOffline || !rawSupabase) {
+  if (isSupabaseOffline || !rawSupabase || (isCommercialFacilityMode() && COMMERCIAL_ISOLATED_COLLECTIONS.has(ref.collection))) {
     deleteLocalDoc(ref);
     return;
   }
@@ -1426,20 +1632,28 @@ export function onSnapshot(ref: CollRef | DocRef, callback: (snap: any) => void,
 export async function resetDatabaseFirestore() {
   [
     'units',
+    'units_apotek_komersil',
     'medicines',
     'users',
     'stocks',
+    'stocks_apotek_komersil',
     'receipts',
+    'receipts_apotek_komersil',
     'ampras',
+    'ampras_apotek_komersil',
     'prescriptions',
+    'prescriptions_apotek_komersil',
     'usages',
+    'usages_apotek_komersil',
     'disposals',
+    'disposals_apotek_komersil',
     'pos_sales',
     'opening_reconciliations',
     'patient_imports',
     'system',
     'reversals',
-    'integrated_seed_v3'
+    'integrated_seed_v3',
+    'commercial_isolated_seed_v2'
   ].forEach((k) => {
     try {
       localStorage.removeItem(LOCAL_PREFIX + k);

@@ -123,17 +123,19 @@ export default function MasterDataView({
     <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300 pb-10">
       <div className="bg-white border p-6 rounded-2xl shadow-sm">
         <h2 className="text-xl font-bold font-display text-slate-800 flex items-center gap-2 mb-4">
-          <Database className="w-6 h-6 text-teal-600" /> Master Data
+          <Database className="w-6 h-6 text-teal-600" /> {facilityMode === 'apotek_komersil' ? 'Master Data Obat, BMHP & Pengaturan Apotek' : 'Master Data'}
         </h2>
         <div className="flex gap-4 border-b">
           <button onClick={() => {setView('medicines'); resetForms();}} className={`pb-2 px-4 font-bold text-sm ${view === 'medicines' ? 'border-b-2 border-teal-600 text-teal-700' : 'text-slate-500 hover:text-slate-700'}`}>
             Obat & BMHP
           </button>
-          <button onClick={() => {setView('units'); resetForms();}} className={`pb-2 px-4 font-bold text-sm ${view === 'units' ? 'border-b-2 border-teal-600 text-teal-700' : 'text-slate-500 hover:text-slate-700'}`}>
-            Data Unit
-          </button>
+          {facilityMode !== 'apotek_komersil' && (
+            <button onClick={() => {setView('units'); resetForms();}} className={`pb-2 px-4 font-bold text-sm ${view === 'units' ? 'border-b-2 border-teal-600 text-teal-700' : 'text-slate-500 hover:text-slate-700'}`}>
+              Data Unit
+            </button>
+          )}
           <button onClick={() => {setView('config'); resetForms();}} className={`pb-2 px-4 font-bold text-sm flex items-center gap-1.5 ${view === 'config' ? 'border-b-2 border-teal-600 text-teal-700' : 'text-slate-500 hover:text-slate-700'}`}>
-            <LayoutTemplate className="w-4 h-4" /> Konfigurasi UI
+            <LayoutTemplate className="w-4 h-4" /> Konfigurasi UI & Mode Sasaran
           </button>
         </div>
       </div>

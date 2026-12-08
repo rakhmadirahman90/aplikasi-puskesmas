@@ -6,7 +6,7 @@
 // deployment-sync: 2026-10-04T02:15:00+08:00 aplikasi-puskesmas-production
 import React, { useState, useEffect } from 'react';
 import { Medicine, StockStore, Receipt, Ampra, Prescription, DailyUsage, Disposal, UnitInfo, UserAccount, AppRole, ThemeInfo, THEMES_LIST, SystemConfig, PosTransaction, LiveOpnameRecord } from './types';
-import { db, seedDatabaseIfEmpty, onSnapshot, collection, doc, setDoc, deleteDoc, supabase } from './firebase';
+import { db, seedDatabaseIfEmpty, onSnapshot, collection, doc, setDoc, deleteDoc, supabase, notifyFacilityModeChanged } from './firebase';
 
 // Subcomponents
 import DashboardView from './components/DashboardView';
@@ -247,6 +247,28 @@ export default function App() {
   const facilityMode = systemConfig.facilityMode || 'puskesmas';
   const isCommercialMode = facilityMode === 'apotek_komersil';
 
+  const displayHeaderTitle = isCommercialMode
+    ? (!systemConfig.headerTitle || systemConfig.headerTitle.toLowerCase().includes('puskesmas')
+        ? 'SIM-APOTEK • Sistem Informasi Manajemen & Kasir Apotek'
+        : systemConfig.headerTitle)
+    : systemConfig.headerTitle || 'Sistem Informasi Farmasi Puskesmas';
+
+  const displayHeaderSubtitle = isCommercialMode
+    ? (!systemConfig.headerSubtitle ||
+      systemConfig.headerSubtitle.toLowerCase().includes('puskesmas') ||
+      systemConfig.headerSubtitle.toLowerCase().includes('dinas kesehatan')
+        ? 'Manajemen Persediaan Obat, Penetapan Margin Harga, Kasir POS & Laporan Omzet Apotek'
+        : systemConfig.headerSubtitle)
+    : systemConfig.headerSubtitle || 'Dinas Kesehatan Kota Parepare • Persediaan & Pelayanan Terintegrasi';
+
+  const displayFooterText = isCommercialMode
+    ? '© 2026 SIM-APOTEK • Sistem Informasi Manajemen & Kasir Apotek Komersil'
+    : `© 2026 ${systemConfig.footerText || 'Sistem Informasi Farmasi Puskesmas • Dinas Kesehatan Kota Parepare'}`;
+
+  useEffect(() => {
+    document.title = displayHeaderTitle;
+  }, [displayHeaderTitle]);
+
   const handleToggleFacilityMode = async (mode: 'puskesmas' | 'apotek_komersil') => {
     try {
       localStorage.setItem('sifp_facility_mode', mode);
@@ -255,6 +277,7 @@ export default function App() {
       // ignore
     }
     setSystemConfig(prev => ({ ...prev, facilityMode: mode }));
+    notifyFacilityModeChanged();
     try {
       await setDoc(doc(db, 'system', 'config'), { facilityMode: mode });
     } catch {
@@ -263,7 +286,7 @@ export default function App() {
     addNotification(
       'info',
       mode === 'apotek_komersil'
-        ? 'Mode Apotek Komersil aktif: Tersedia Margin Harga per Item, Kasir Penjualan, Stok Opname Tanpa Tutup Toko, Laporan Penjualan & Omzet Bulanan, dan 1 Akun = 1 Pegawai.'
+        ? 'Mode Apotek Komersil aktif: Stok Apotek mandiri (terpisah dari Puskesmas), Margin Harga per Item, Kasir Penjualan, Stok Opname Tanpa Tutup Toko, & Laporan Omzet.'
         : 'Mode Farmasi Puskesmas aktif: Menu penjualan dihilangkan (Puskesmas tidak menjual obat) dan tersedia Akumulasi Pengeluaran dari aplikasi e-Puskesmas.'
     );
   };
@@ -275,7 +298,11 @@ export default function App() {
   const activeRole = currentUser?.role || 'unit';
   const authenticatedUnitId = currentUser?.unitId || (activeRole === 'farmasi' ? 'ruang_farmasi' : '');
   const [adminViewUnitId, setAdminViewUnitId] = useState('pustu');
-  const activeUnitId = activeRole === 'unit' || activeRole === 'farmasi' ? authenticatedUnitId : adminViewUnitId;
+  const activeUnitId = isCommercialMode
+    ? 'ruang_farmasi'
+    : activeRole === 'unit' || activeRole === 'farmasi'
+      ? authenticatedUnitId
+      : adminViewUnitId;
   const userName = currentUser?.name || 'Guest User';
 
   // Role-based navigation:
@@ -360,7 +387,23 @@ export default function App() {
   const activeNavItem = visibleNavItems.find(item => item.id === activeTab) || visibleNavItems[0];
   // Mobile navigation uses the exact same authorized menu source/order as the desktop sidebar.
   const mobileMoreActive = activeTab !== 'dashboard';
-  const roleLabel = activeRole === 'dinkes' ? 'Dinas Kesehatan' : activeRole === 'apj' ? 'APJ / Apoteker' : activeRole === 'unit' ? 'Unit • ' + activeUnitId : activeRole.charAt(0).toUpperCase() + activeRole.slice(1);
+  const roleLabel = isCommercialMode
+    ? activeRole === 'apj'
+      ? 'APJ / Apoteker'
+      : activeRole === 'farmasi'
+        ? 'Apoteker / Asisten Apoteker'
+        : activeRole === 'unit'
+          ? 'Kasir Apotek'
+          : activeRole === 'gudang'
+            ? 'Staf Penerimaan & Stok'
+            : 'Pemilik / Admin Apotek'
+    : activeRole === 'dinkes'
+      ? 'Dinas Kesehatan'
+      : activeRole === 'apj'
+        ? 'APJ / Apoteker'
+        : activeRole === 'unit'
+          ? 'Unit • ' + activeUnitId
+          : activeRole.charAt(0).toUpperCase() + activeRole.slice(1);
 
   // Keep navigation inside the authenticated user's role scope.
   useEffect(() => {
@@ -677,7 +720,18 @@ export default function App() {
   const handleAddReceipt = async (newReceipt: Receipt) => {
     try {
       await setDoc(doc(db, 'receipts', newReceipt.id), newReceipt);
-      addNotification('success', `Penerimaan barang ${newReceipt.id} berhasil ditambahkan secara real-time!`);
+      if (isCommercialMode && supabase) {
+        await supabase.rpc('verify_receipt_atomic', {
+          p_receipt_id: newReceipt.id,
+          p_apj_name: newReceipt.apjName || userName || newReceipt.gudangOfficer || 'apt. Penanggung Jawab Apotek, S.Farm'
+        });
+      }
+      addNotification(
+        'success',
+        isCommercialMode
+          ? `Penerimaan barang ${newReceipt.id} berhasil disimpan dan langsung masuk ke Stok Apotek & Kasir POS!`
+          : `Penerimaan barang ${newReceipt.id} berhasil ditambahkan secara real-time!`
+      );
     } catch (e) {
       console.error(e);
       addNotification('error', "Gagal menambahkan penerimaan.");
@@ -737,6 +791,9 @@ export default function App() {
       }
       const mergedConfig = { ...systemConfig, ...configUpdate };
       setSystemConfig(mergedConfig);
+      if (configUpdate.facilityMode) {
+        notifyFacilityModeChanged();
+      }
       await setDoc(doc(db, 'system', 'config'), mergedConfig);
       addNotification('success', 'Konfigurasi Sistem (UI & Mode Sasaran) berhasil diperbarui secara real-time!');
     } catch (e) {
@@ -973,7 +1030,15 @@ export default function App() {
   if (!currentUser) {
     return (
       <>
-        <LoginView usersStore={users} onLogin={handleLogin} currentTheme={theme} onChangeTheme={setTheme} themes={THEMES_LIST} />
+        <LoginView
+          usersStore={users}
+          onLogin={handleLogin}
+          currentTheme={theme}
+          onChangeTheme={setTheme}
+          themes={THEMES_LIST}
+          facilityMode={facilityMode}
+          onSwitchFacilityMode={handleToggleFacilityMode}
+        />
       </>
     );
   }
@@ -999,12 +1064,12 @@ export default function App() {
               <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-white animate-pulse" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2"><h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">{systemConfig.headerTitle}</h1><span className="hidden sm:inline-flex rounded-md border border-emerald-400/20 bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-emerald-300">LIVE</span></div>
-              <p className="hidden sm:block text-[10px] text-slate-500 truncate">{systemConfig.headerSubtitle}</p>
+              <div className="flex items-center gap-2"><h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">{displayHeaderTitle}</h1><span className="hidden sm:inline-flex rounded-md border border-emerald-400/20 bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-emerald-300">LIVE</span></div>
+              <p className="hidden sm:block text-[10px] text-slate-500 truncate">{displayHeaderSubtitle}</p>
             </div>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <div className="hidden lg:flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-3 h-10"><Search className="w-3.5 h-3.5 text-slate-500" /><span className="text-[10px] text-slate-500">Ruang kerja aktif</span><kbd className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-slate-500">SIFP</kbd></div>
+            <div className="hidden lg:flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-3 h-10"><Search className="w-3.5 h-3.5 text-slate-500" /><span className="text-[10px] text-slate-500">Ruang kerja aktif</span><kbd className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-slate-500">{isCommercialMode ? 'SIM-APOTEK' : 'SIFP'}</kbd></div>
             <div className="hidden sm:flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-3 h-10"><Calendar className="w-3.5 h-3.5 text-emerald-300" /><span className="text-[10px] font-mono font-semibold text-slate-300">{currentTime.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></div>
             <div className="hidden md:flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-2.5 h-10"><div className="h-7 w-7 rounded-lg bg-gradient-to-br from-emerald-400/20 to-cyan-400/20 border border-emerald-300/20 flex items-center justify-center"><CircleUserRound className="w-4 h-4 text-emerald-300" /></div><div className="leading-tight max-w-32"><span className="block text-[10px] font-semibold text-white truncate">{userName}</span><span className="block text-[8px] uppercase tracking-wider text-emerald-300 truncate">{roleLabel}</span></div></div>
             <button onClick={handleLogout} type="button" title="Keluar" className="h-10 w-10 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60 transition" aria-label="Keluar dari aplikasi"><LogOut className="w-4 h-4" /></button>
@@ -1201,6 +1266,7 @@ export default function App() {
               activeRole={activeRole}
               userName={userName}
               systemDate={systemDate}
+              facilityMode={facilityMode}
               onProcessDisposal={handleProcessDisposal}
               onReverse={handleReverseTransaction}
               onNotify={addNotification}
@@ -1253,10 +1319,10 @@ export default function App() {
               units={units}
               posTransactions={posTransactions}
               activeRole={activeRole}
-              activeUnitId={activeUnitId}
+              activeUnitId="ruang_farmasi"
               userName={userName}
               systemDate={systemDate}
-              facilityTitle={systemConfig.headerTitle}
+              facilityTitle={displayHeaderTitle}
               onCheckoutPos={handleCheckoutPos}
               onVoidPos={handleVoidPos}
               onNotify={addNotification}
@@ -1365,9 +1431,9 @@ export default function App() {
           })}
         </AnimatePresence>
       </div>
-      {/* SIFP public health footer */}
+      {/* Application footer */}
       <footer className="hidden md:block bg-slate-900 border-t border-slate-950 text-slate-500 py-3 text-center text-xs shrink-0" id="sifp-footer">
-        <p>&copy; 2026 Sistem Informasi Farmasi Puskesmas • Dinas Kesehatan Kota Parepare</p>
+        <p>{displayFooterText}</p>
       </footer>
     </div>
   );

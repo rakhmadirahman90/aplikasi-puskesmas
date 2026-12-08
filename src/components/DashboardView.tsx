@@ -47,13 +47,13 @@ export default function DashboardView({
     return (t.getFullYear() - b.getFullYear()) * 12 + (t.getMonth() - b.getMonth());
   };
 
-  // Expiration scanning in Gudang
+  // Expiration scanning in primary stock (Stok Apotek in commercial mode, Gudang in Puskesmas mode)
   const expiryAlerts = useMemo(() => {
     const red: { medicine: Medicine; batchNo: string; expDate: string; qty: number; monthsLeft: number }[] = [];
     const yellow: { medicine: Medicine; batchNo: string; expDate: string; qty: number; monthsLeft: number }[] = [];
 
-    const gudangStocks = stocks['gudang'] || {};
-    Object.entries(gudangStocks).forEach(([medId, stockData]) => {
+    const primaryStocks = stocks[isCommercial ? 'ruang_farmasi' : 'gudang'] || {};
+    Object.entries(primaryStocks).forEach(([medId, stockData]) => {
       const med = medicines.find(m => m.id === medId);
       if (!med || !stockData?.batches) return;
 
@@ -72,7 +72,7 @@ export default function DashboardView({
     yellow.sort((a, b) => a.monthsLeft - b.monthsLeft);
 
     return { red, yellow };
-  }, [medicines, stocks, systemDate]);
+  }, [medicines, stocks, systemDate, isCommercial]);
 
   // Overall statistics
   const metrics = useMemo(() => {
@@ -92,6 +92,9 @@ export default function DashboardView({
       });
     });
 
+    const activeApotekSkusCount = Object.values(stocks['ruang_farmasi'] || {}).filter(
+      s => Number(s?.total || 0) > 0
+    ).length;
     const pendingAmpra = ampras.filter(a => a.status === 'Diajukan' || a.status === 'Disiapkan').length;
     const todayPrescriptions = prescriptions.filter(p => p.date === systemDate).length;
     const validPosSales = posTransactions.filter(tx => tx.status === 'Lunas');
@@ -101,6 +104,7 @@ export default function DashboardView({
       totalItemsInGudang,
       totalItemsInApotek,
       totalItemsInUnits,
+      activeApotekSkusCount,
       pendingAmpra,
       todayPrescriptions,
       totalPosSalesCount: validPosSales.length,
@@ -112,19 +116,20 @@ export default function DashboardView({
   const topMedicines = useMemo(() => {
     const usageCounts: { [medId: string]: number } = {};
 
-    // From official usages inputted
-    usages.forEach(u => {
-      // Filter based on period choice
-      const isMatch = selectedChartPeriod === 'all' || 
-                      (selectedChartPeriod === 'today' && u.date === systemDate) ||
-                      (selectedChartPeriod === 'month' && u.date.substring(0, 7) === systemDate.substring(0, 7));
+    // From official usages inputted (Puskesmas mode only)
+    if (!isCommercial) {
+      usages.forEach(u => {
+        const isMatch = selectedChartPeriod === 'all' || 
+                        (selectedChartPeriod === 'today' && u.date === systemDate) ||
+                        (selectedChartPeriod === 'month' && u.date.substring(0, 7) === systemDate.substring(0, 7));
 
-      if (isMatch) {
-        (Array.isArray(u.items) ? u.items : []).forEach(item => {
-          usageCounts[item.medicineId] = (usageCounts[item.medicineId] || 0) + item.qtyUsed;
-        });
-      }
-    });
+        if (isMatch) {
+          (Array.isArray(u.items) ? u.items : []).forEach(item => {
+            usageCounts[item.medicineId] = (usageCounts[item.medicineId] || 0) + item.qtyUsed;
+          });
+        }
+      });
+    }
 
     // Also count patient prescriptions (for apotek)
     prescriptions.forEach(p => {
@@ -495,31 +500,63 @@ export default function DashboardView({
         )}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="stats-grid">
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-gudang">
-          <div className="space-y-1">
-            <span className="text-xs text-slate-500 font-medium">{isCommercial ? 'Stok Gudang / Cadangan' : 'Stok Gudang Utama'}</span>
-            <h2 className="text-2xl font-bold text-slate-800 font-display">
-              {metrics.totalItemsInGudang.toLocaleString('id-ID')}
-            </h2>
-            <p className="text-xs text-slate-300">Pcs sediaan farmasi</p>
-          </div>
-          <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
-            <Package className="w-6 h-6" />
-          </div>
-        </div>
+        {isCommercial ? (
+          <>
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Total Stok Apotek Siap Jual</span>
+                <h2 className="text-2xl font-bold text-slate-800 font-display">
+                  {metrics.totalItemsInApotek.toLocaleString('id-ID')}
+                </h2>
+                <p className="text-xs text-slate-400">Stok fisik Apotek mandiri (FEFO)</p>
+              </div>
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                <Package className="w-6 h-6" />
+              </div>
+            </div>
 
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek">
-          <div className="space-y-1">
-            <span className="text-xs text-slate-500 font-medium">{isCommercial ? 'Stok Etalase Apotek' : 'Stok Ruang Farmasi'}</span>
-            <h2 className="text-2xl font-bold text-slate-800 font-display">
-              {metrics.totalItemsInApotek.toLocaleString('id-ID')}
-            </h2>
-            <p className="text-xs text-slate-300">Sedia dilayani ke pelanggan</p>
-          </div>
-          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
-            <Zap className="w-6 h-6" />
-          </div>
-        </div>
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek-skus">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Jenis Obat & BMHP Tersedia</span>
+                <h2 className="text-2xl font-bold text-slate-800 font-display">
+                  {metrics.activeApotekSkusCount.toLocaleString('id-ID')} Item
+                </h2>
+                <p className="text-xs text-slate-400">Siap dilayani di Kasir POS & Resep</p>
+              </div>
+              <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
+                <Zap className="w-6 h-6" />
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-gudang">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Stok Gudang Utama</span>
+                <h2 className="text-2xl font-bold text-slate-800 font-display">
+                  {metrics.totalItemsInGudang.toLocaleString('id-ID')}
+                </h2>
+                <p className="text-xs text-slate-300">Pcs sediaan farmasi</p>
+              </div>
+              <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
+                <Package className="w-6 h-6" />
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek">
+              <div className="space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Stok Ruang Farmasi</span>
+                <h2 className="text-2xl font-bold text-slate-800 font-display">
+                  {metrics.totalItemsInApotek.toLocaleString('id-ID')}
+                </h2>
+                <p className="text-xs text-slate-300">Sedia dilayani ke pasien</p>
+              </div>
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                <Zap className="w-6 h-6" />
+              </div>
+            </div>
+          </>
+        )}
 
         {isCommercial ? (
           <>
@@ -592,7 +629,7 @@ export default function DashboardView({
                 <AlertTriangle className="w-5 h-5 text-amber-600" />
                 <h3 className="font-semibold text-slate-800 font-display">Peringatan Masa Kadaluarsa</h3>
               </div>
-              <span className="text-xs text-slate-500">Gudang Utama</span>
+              <span className="text-xs text-slate-500">{isCommercial ? 'Stok Apotek' : 'Gudang Utama'}</span>
             </div>
 
             <div className="p-5 space-y-5">
@@ -677,18 +714,31 @@ export default function DashboardView({
           {/* Quick Guides for Roles workflow */}
           <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 space-y-4" id="guides-card">
             <h3 className="font-semibold text-slate-800 font-display flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-emerald-500" /> Alur Verifikasi Sesuai Jobdesk
+              <CheckCircle className="w-5 h-5 text-emerald-500" /> {isCommercial ? 'Alur Operasional Apotek Komersil' : 'Alur Verifikasi Sesuai Jobdesk'}
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-600">
-              <div className="p-3 bg-slate-50 rounded-xl">
-                <p className="font-bold text-slate-700 mb-1">Gudang &rarr; Unit (Ampra)</p>
-                <p className="leading-relaxed">Ketika Unit melakukan Ampra, petugas gudang menyiapkan, kartu stok terpotong, dan saat diverifikasi Apoteker (APJ), stok langsung masuk di Unit secara otomatis.</p>
+            {isCommercial ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-600">
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <p className="font-bold text-slate-700 mb-1">Penerimaan PBF &amp; Margin Per Item</p>
+                  <p className="leading-relaxed">Saat faktur PBF disimpan, stok barang beserta harga jual (margin atau harga jual bulat per item) langsung masuk ke Stok Apotek dan tersinkron ke Kasir POS tanpa perlu proses Ampra.</p>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <p className="font-bold text-slate-700 mb-1">Kasir POS &amp; Opname Tanpa Tutup Toko</p>
+                  <p className="leading-relaxed">Transaksi Kasir POS dan Resep Dokter memotong Stok Apotek secara FEFO, sedangkan Stok Opname Live dapat dilakukan kapan saja saat jam buka toko.</p>
+                </div>
               </div>
-              <div className="p-3 bg-slate-50 rounded-xl">
-                <p className="font-bold text-slate-700 mb-1">Pelayanan Resep Real-Time</p>
-                <p className="leading-relaxed">Pembuatan resep mengurangi stok Ruang Farmasi langsung saat itu juga, mencatat data pasien sebagai backup resep untuk transparansi pencarian dokter.</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-600">
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <p className="font-bold text-slate-700 mb-1">Gudang &rarr; Unit (Ampra)</p>
+                  <p className="leading-relaxed">Ketika Unit melakukan Ampra, petugas gudang menyiapkan, kartu stok terpotong, dan saat diverifikasi Apoteker (APJ), stok langsung masuk di Unit secara otomatis.</p>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <p className="font-bold text-slate-700 mb-1">Pelayanan Resep Real-Time</p>
+                  <p className="leading-relaxed">Pembuatan resep mengurangi stok Ruang Farmasi langsung saat itu juga, mencatat data pasien sebagai backup resep untuk transparansi pencarian dokter.</p>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
         </div>
@@ -701,7 +751,7 @@ export default function DashboardView({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <TrendingUp className="w-5 h-5 text-emerald-500" />
-                <h3 className="font-semibold text-slate-800 font-display">Obat Terbanyak Digunakan</h3>
+                <h3 className="font-semibold text-slate-800 font-display">{isCommercial ? 'Obat Terlaris & Terbanyak Keluar' : 'Obat Terbanyak Digunakan'}</h3>
               </div>
               
               {/* Period selector */}
@@ -727,7 +777,7 @@ export default function DashboardView({
               </div>
             </div>
 
-            <p className="text-xs text-slate-300">Total volume pemakaian resep apotek ditambah log unit</p>
+            <p className="text-xs text-slate-400">{isCommercial ? 'Total volume penjualan Kasir POS & resep dokter di Apotek' : 'Total volume pemakaian resep apotek ditambah log unit'}</p>
 
             {topMedicines.length === 0 ? (
               <div className="p-8 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-center text-sm text-slate-300 flex flex-col items-center justify-center gap-2">
