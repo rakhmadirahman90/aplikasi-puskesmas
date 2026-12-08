@@ -795,19 +795,31 @@ export default function ApotekPasienView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Dokter Pemeriksa / Penulis Resep</label>
-                <select
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Dokter Pemeriksa / Penulis Resep (Bisa Ketik Manual)
+                </label>
+                <input
+                  type="text"
+                  list="prescription-doctor-suggestions"
                   value={drName}
                   onChange={(e) => setDrName(e.target.value)}
-                  className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs outline-none bg-white font-medium text-slate-700"
+                  placeholder="Ketik nama dokter (mis: dr. Akhmad / dr. Andi, Sp.PD)"
+                  className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs outline-none focus:ring-1 focus:ring-emerald-500 bg-white font-medium text-slate-800"
                   required
-                >
-                  <option value="">-- Hubungkan Dokter --</option>
-                  <option value="dr. Akhmad">dr. Akhmad (Dokter Umum Puskesmas)</option>
-                  <option value="dr. Mega Utami">dr. Mega Utami (Dokter Gigi/Anak)</option>
-                  <option value="drg. Soraya">drg. Soraya (Dokter Gigi)</option>
-                  <option value="Bidan Rahmah, Str.Keb">Bidan Rahmah (Kamar Bersalin)</option>
-                </select>
+                />
+                <datalist id="prescription-doctor-suggestions">
+                  {Array.from(
+                    new Set([
+                      'dr. Akhmad',
+                      'dr. Mega Utami',
+                      'drg. Soraya',
+                      'Bidan Rahmah, Str.Keb',
+                      ...prescriptions.map((p) => p.drName).filter(Boolean)
+                    ])
+                  ).map((dr) => (
+                    <option key={dr} value={dr} />
+                  ))}
+                </datalist>
               </div>
 
               <div>
@@ -1033,18 +1045,21 @@ export default function ApotekPasienView({
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           </div>
 
-          <div>
-            <select
+          <div className="relative">
+            <input
+              type="text"
+              list="prescription-doctor-filter-list"
+              placeholder="Ketik / Filter Nama Dokter Pemeriksa..."
               value={searchDr}
               onChange={(e) => setSearchDr(e.target.value)}
-              className="w-full text-slate-700 text-xs px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100/80 rounded-xl outline-none border border-slate-150 focus:border-indigo-500 transition-all font-medium"
+              className="w-full text-slate-700 text-xs px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100/80 rounded-xl outline-none border border-slate-150 focus:border-indigo-500 focus:bg-white transition-all font-medium"
               id="search-dr-select"
-            >
-              <option value="">-- Semua Dokter Pemeriksa --</option>
-              {Array.from(new Set(prescriptions.map(p => p.drName))).map(dr => (
-                <option key={dr} value={dr}>{dr}</option>
+            />
+            <datalist id="prescription-doctor-filter-list">
+              {Array.from(new Set(prescriptions.map((p) => p.drName).filter(Boolean))).map((dr) => (
+                <option key={dr} value={dr} />
               ))}
-            </select>
+            </datalist>
           </div>
 
           <div className="relative">

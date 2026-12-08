@@ -334,14 +334,50 @@ function buildInitialCommercialStocks(): Record<string, any> {
   };
 }
 
-function buildInitialCommercialReceipts(): any[] {
-  return INITIAL_RECEIPTS.map((r: any) => ({
+function addDaysToIsoDate(isoDate: string, days: number): string {
+  const base = new Date((isoDate || new Date().toISOString().slice(0, 10)) + 'T00:00:00');
+  if (Number.isNaN(base.getTime())) return isoDate;
+  base.setDate(base.getDate() + days);
+  return base.toISOString().slice(0, 10);
+}
+
+function normalizeReceiptRecord(r: any, idx = 0): any {
+  const items = Array.isArray(r?.items) ? r.items : [];
+  const computedTotal = items.reduce(
+    (sum: number, it: any) => sum + Number(it?.quantity || 0) * Number(it?.price || 1000),
+    0
+  );
+  const samplePbfs = [
+    'PT Kimia Farma Trading & Distribution',
+    'PT Anugrah Argon Medica (AAM)',
+    'PT Enseval Putera Megatrading',
+    'PT Mensa Bina Sukses (MBS)'
+  ];
+  return {
     ...r,
-    sourceType: r.sourceType === 'Dinas Kesehatan' ? 'PBF' : r.sourceType,
-    documentType: r.documentType === 'BAP' ? 'Faktur' : r.documentType,
-    verifiedByGudang: true,
-    verifiedByAPJ: true
-  }));
+    pbfName: r.pbfName || r.pbf_name || samplePbfs[idx % samplePbfs.length],
+    invoiceTotalAmount:
+      r.invoiceTotalAmount != null && Number(r.invoiceTotalAmount) > 0
+        ? Number(r.invoiceTotalAmount)
+        : computedTotal,
+    dueDate: r.dueDate || r.due_date || addDaysToIsoDate(r.date || '2026-06-15', 30),
+    paymentStatus: r.paymentStatus || r.payment_status || (idx % 2 === 0 ? 'Lunas' : 'Belum Lunas')
+  };
+}
+
+function buildInitialCommercialReceipts(): any[] {
+  return INITIAL_RECEIPTS.map((r: any, idx: number) =>
+    normalizeReceiptRecord(
+      {
+        ...r,
+        sourceType: 'PBF',
+        documentType: 'Faktur',
+        verifiedByGudang: true,
+        verifiedByAPJ: true
+      },
+      idx
+    )
+  );
 }
 
 function buildInitialCommercialPrescriptions(): any[] {
@@ -516,7 +552,7 @@ function loadLocal(name: string): Array<{ id: string; data: () => any }> {
   }
   if (name === 'receipts') {
     const rows = getModeAwareCollection('receipts', INITIAL_RECEIPTS, buildInitialCommercialReceipts());
-    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+    return rows.map((r: any, idx: number) => ({ id: r.id, data: () => normalizeReceiptRecord(r, idx) }));
   }
   if (name === 'ampras') {
     if (commercial) return [];

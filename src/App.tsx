@@ -308,21 +308,21 @@ export default function App() {
   // Role-based navigation:
   // Mode Puskesmas: Hilangkan penjualan ('kasir') karena Puskesmas tidak menjual obat; pengeluaran terakumulasi dari e-Puskesmas.
   const PUSKESMAS_ROLE_TAB_ACCESS: Record<AppRole, string[]> = {
-    admin: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'master', 'opening-reconciliation', 'users'],
+    admin: ['dashboard', 'receipts', 'sp-pbf', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'master', 'opening-reconciliation', 'users'],
     dinkes: ['dashboard', 'receipts', 'disposals', 'ampra', 'reports'],
-    apj: ['dashboard', 'receipts', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'opening-reconciliation'],
-    gudang: ['dashboard', 'receipts', 'disposals', 'ampra', 'satellites', 'reports'],
-    farmasi: ['dashboard', 'ampra', 'apotek', 'satellites', 'reports'],
+    apj: ['dashboard', 'receipts', 'sp-pbf', 'disposals', 'ampra', 'apotek', 'satellites', 'reports', 'opening-reconciliation'],
+    gudang: ['dashboard', 'receipts', 'sp-pbf', 'disposals', 'ampra', 'satellites', 'reports'],
+    farmasi: ['dashboard', 'sp-pbf', 'ampra', 'apotek', 'satellites', 'reports'],
     unit: ['dashboard', 'ampra', 'satellites', 'reports']
   };
 
   // Mode Apotek Komersil: Margin harga per item, Kasir Penjualan, Stok Opname Tanpa Tutup Toko ('live-opname'), Laporan Penjualan & Omzet Bulanan, dan 1 Akun = 1 Pegawai.
   const COMMERCIAL_ROLE_TAB_ACCESS: Record<AppRole, string[]> = {
-    admin: ['dashboard', 'receipts', 'kasir', 'apotek', 'live-opname', 'disposals', 'reports', 'master', 'users'],
+    admin: ['dashboard', 'receipts', 'sp-pbf', 'kasir', 'apotek', 'live-opname', 'disposals', 'reports', 'master', 'users'],
     dinkes: ['dashboard', 'receipts', 'reports'],
-    apj: ['dashboard', 'receipts', 'kasir', 'apotek', 'live-opname', 'disposals', 'reports'],
-    gudang: ['dashboard', 'receipts', 'live-opname', 'disposals', 'reports'],
-    farmasi: ['dashboard', 'receipts', 'kasir', 'apotek', 'live-opname', 'reports'],
+    apj: ['dashboard', 'receipts', 'sp-pbf', 'kasir', 'apotek', 'live-opname', 'disposals', 'reports'],
+    gudang: ['dashboard', 'receipts', 'sp-pbf', 'live-opname', 'disposals', 'reports'],
+    farmasi: ['dashboard', 'receipts', 'sp-pbf', 'kasir', 'apotek', 'live-opname', 'reports'],
     unit: ['dashboard', 'kasir', 'reports']
   };
 
@@ -362,6 +362,7 @@ export default function App() {
     ? [
         { id: 'dashboard', label: 'Dashboard Apotek', short: 'Home', icon: LayoutDashboard, section: 'Ringkasan' },
         { id: 'receipts', label: 'Penerimaan & Margin Harga', short: 'Terima', icon: Truck, section: 'Penerimaan & Stok' },
+        { id: 'sp-pbf', label: 'Surat Pesanan (SP) ke PBF', short: 'SP PBF', icon: ClipboardList, section: 'Penerimaan & Stok' },
         { id: 'live-opname', label: 'Stok Opname (Tanpa Tutup Toko)', short: 'Opname', icon: ClipboardCheck, section: 'Penerimaan & Stok' },
         { id: 'kasir', label: 'Aplikasi Kasir Penjualan', short: 'Kasir', icon: ShoppingCart, section: 'Penjualan Apotek' },
         { id: 'apotek', label: 'Layanan Resep Dokter', short: 'Resep', icon: Pill, section: 'Penjualan Apotek' },
@@ -373,6 +374,7 @@ export default function App() {
     : [
         { id: 'dashboard', label: 'Dashboard Puskesmas', short: 'Home', icon: LayoutDashboard, section: 'Ringkasan' },
         { id: 'receipts', label: 'Penerimaan BAP / PBF', short: 'Terima', icon: Truck, section: 'Transaksi Gudang' },
+        { id: 'sp-pbf', label: 'Surat Pesanan (SP) ke PBF', short: 'SP PBF', icon: ClipboardList, section: 'Transaksi Gudang' },
         { id: 'disposals', label: 'Retur, Rusak & Koreksi', short: 'Koreksi', icon: AlertTriangle, section: 'Transaksi Gudang' },
         { id: 'ampra', label: 'Distribusi (Ampra Unit)', short: 'Ampra', icon: ArrowRightLeft, section: 'Transaksi Gudang' },
         { id: 'apotek', label: 'Pelayanan & Akumulasi e-Puskesmas', short: 'e-Pusk', icon: Pill, section: 'Pelayanan & Pemakaian' },
@@ -742,12 +744,8 @@ export default function App() {
     try {
       const originalReceipt = receipts.find(r => r.id === receiptId);
       if (!originalReceipt) return;
-      if (originalReceipt.verifiedByAPJ) {
-        addNotification('warning', 'Penerimaan yang sudah diverifikasi APJ dikunci untuk menjaga jejak audit. Lakukan transaksi koreksi/reversal, bukan mengubah dokumen asal.');
-        return;
-      }
       await setDoc(doc(db, 'receipts', receiptId), updatedReceipt);
-      addNotification('success', `Draft penerimaan ${receiptId} berhasil diperbarui.`);
+      addNotification('success', `Faktur penerimaan ${updatedReceipt.documentNo || receiptId} berhasil diperbarui.`);
     } catch (e: any) {
       console.error(e);
       addNotification('error', e?.message || "Gagal memperbarui dokumen penerimaan.");
@@ -1224,13 +1222,15 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'receipts' && canAccessTab('receipts') && (
+          {(activeTab === 'receipts' || activeTab === 'sp-pbf') && canAccessTab(activeTab) && (
             <PenerimaanGudangView
               medicines={medicines}
               receipts={receipts}
+              stocks={stocks}
               activeRole={activeRole as any}
               userName={userName}
               facilityMode={facilityMode}
+              initialSubTab={activeTab === 'sp-pbf' ? 'sp_pbf' : 'faktur'}
               onAddReceipt={handleAddReceipt}
               onVerifyReceipt={handleVerifyReceipt}
               onDeleteReceipt={handleDeleteReceipt}

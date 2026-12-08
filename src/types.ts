@@ -75,17 +75,62 @@ export interface ReceiptItem {
   marginProfile?: MarginProfileType; // Kategori margin (Fast Moving / Slow Moving / Generik / Bermerk)
 }
 
+export type InvoicePaymentStatus = 'Belum Lunas' | 'Lunas' | 'Cicilan';
+
 export interface Receipt {
   id: string;
   date: string; // YYYY-MM-DD
   sourceType: 'Instalasi Farmasi Kota' | 'PBF';
   documentType: 'BAP' | 'Faktur' | 'Surat Jalan';
   documentNo: string;
+  pbfName?: string; // Nama PBF / Distributor (Per Faktur)
+  invoiceTotalAmount?: number; // Jumlah Harga Faktur (Rp)
+  dueDate?: string; // Tanggal Jatuh Tempo Pembayaran (YYYY-MM-DD)
+  paymentStatus?: InvoicePaymentStatus; // Status Pembayaran Faktur
+  paidAt?: string; // Tanggal pelunasan
+  spNo?: string; // Nomor Surat Pesanan (SP) referensi
   items: ReceiptItem[];
   verifiedByGudang: boolean;
   verifiedByAPJ: boolean;
   gudangOfficer: string;
   apjName: string;
+  timestamp: string;
+}
+
+export type SpPbfCategory =
+  | 'Reguler'
+  | 'Prekursor'
+  | 'OOT'
+  | 'Psikotropika'
+  | 'Narkotika'
+  | 'BMHP / Alkes';
+
+export interface SpPbfItem {
+  medicineId?: string;
+  medicineName: string;
+  activeIngredient?: string;
+  dosageForm?: string;
+  qty: number;
+  unit: string;
+  notes?: string;
+}
+
+export interface PurchaseOrderPbf {
+  id: string;
+  spNo: string;
+  date: string;
+  category: SpPbfCategory;
+  pbfName: string;
+  pbfAddress?: string;
+  pbfPhone?: string;
+  pharmacyName: string;
+  siaNo: string;
+  pharmacyAddress: string;
+  apjName: string;
+  sipaNo: string;
+  items: SpPbfItem[];
+  status: 'Draft' | 'Dikirim ke PBF' | 'Selesai (Faktur Masuk)';
+  notes?: string;
   timestamp: string;
 }
 
@@ -174,6 +219,7 @@ export interface PosSaleItem {
   tuslahFee: number; // Jasa tuslah / embalase
   discountItem: number; // Diskon item (Rp)
   batchNo?: string;
+  isCompound?: boolean; // Penanda obat racikan (jumlah tablet & tuslah disembunyikan di struk)
 }
 
 export interface PosTransaction {

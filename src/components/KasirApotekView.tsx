@@ -298,7 +298,8 @@ export default function KasirApotekView({
 
     const costPrice = getCostPrice(med.id);
     const sellPrice = getRecommendedSellPrice(med.id);
-    const defaultTuslah = isCompound ? 3000 : saleType === 'Resep Dokter' ? 1000 : 0;
+    const compoundFlag = Boolean(isCompound || med.compoundType === 'racikan' || med.unit?.toLowerCase() === 'puyer');
+    const defaultTuslah = compoundFlag ? 3000 : saleType === 'Resep Dokter' ? 1000 : 0;
 
     if (existingIdx >= 0) {
       setCart((prev) =>
@@ -318,7 +319,8 @@ export default function KasirApotekView({
           sellPrice,
           tuslahFee: defaultTuslah,
           discountItem: 0,
-          batchNo: getFefoBatchNo(med.id)
+          batchNo: getFefoBatchNo(med.id),
+          isCompound: compoundFlag
         }
       ]);
     }
@@ -365,6 +367,7 @@ export default function KasirApotekView({
       if (!med) continue;
       const costPrice = getCostPrice(med.id);
       const sellPrice = getRecommendedSellPrice(med.id);
+      const compoundFlag = Boolean(rxItem.isCompound || med.compoundType === 'racikan' || med.unit?.toLowerCase() === 'puyer');
       newItems.push({
         medicineId: med.id,
         medicineName: med.name,
@@ -372,9 +375,10 @@ export default function KasirApotekView({
         qty: Number(rxItem.qty || 1),
         costPrice,
         sellPrice,
-        tuslahFee: rxItem.isCompound ? 3000 : 1000,
+        tuslahFee: compoundFlag ? 3000 : 1000,
         discountItem: 0,
-        batchNo: getFefoBatchNo(med.id)
+        batchNo: getFefoBatchNo(med.id),
+        isCompound: compoundFlag
       });
     }
     setCart(newItems);
@@ -885,8 +889,27 @@ export default function KasirApotekView({
                       <div key={item.medicineId} className="p-3 space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="text-xs font-bold text-slate-900">{item.medicineName}</div>
-                            <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-slate-900">{item.medicineName}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCartItem(item.medicineId, {
+                                    isCompound: !item.isCompound,
+                                    tuslahFee: !item.isCompound && item.tuslahFee === 0 ? 3000 : item.tuslahFee
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                  item.isCompound
+                                    ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                                }`}
+                                title="Klik untuk menandai sebagai Obat Racikan (jumlah tablet & tuslah otomatis disembunyikan pada struk)"
+                              >
+                                {item.isCompound ? 'Racikan (Sembunyikan Tablet & Tuslah di Struk)' : 'Non-Racikan'}
+                              </button>
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
                               HNA {formatRupiah(item.costPrice)} / {item.unit}
                               {item.batchNo ? ` · Batch ${item.batchNo}` : ''}
                             </div>
@@ -1607,14 +1630,25 @@ export default function KasirApotekView({
               <div className="space-y-1.5 border-b border-dashed border-slate-300 pb-2.5">
                 {(activeReceiptTx.items || []).map((item, idx) => {
                   const lineSum = item.qty * item.sellPrice + (item.tuslahFee || 0) - (item.discountItem || 0);
+                  const isRacikanItem = Boolean(
+                    item.isCompound ||
+                      item.unit?.toLowerCase() === 'puyer' ||
+                      item.medicineName?.toLowerCase().includes('racikan')
+                  );
+                  const unitPriceWithTuslah =
+                    item.qty > 0 ? Math.round(lineSum / item.qty) : item.sellPrice;
+
                   return (
                     <div key={idx} className="text-[11px]">
                       <div className="font-bold text-slate-900">{item.medicineName}</div>
                       <div className="flex justify-between text-slate-600">
-                        <span>
-                          {item.qty} {item.unit} × {formatRupiah(item.sellPrice)}
-                          {item.tuslahFee > 0 ? ` (+Tuslah ${formatRupiah(item.tuslahFee)})` : ''}
-                        </span>
+                        {isRacikanItem ? (
+                          <span>Sediaan Obat Racikan</span>
+                        ) : (
+                          <span>
+                            {item.qty} {item.unit} × {formatRupiah(unitPriceWithTuslah)}
+                          </span>
+                        )}
                         <span className="tabular-nums font-semibold text-slate-900">
                           {formatRupiah(lineSum)}
                         </span>
@@ -1627,11 +1661,9 @@ export default function KasirApotekView({
               <div className="space-y-1 text-[11px]">
                 <div className="flex justify-between">
                   <span>Subtotal:</span>
-                  <span className="tabular-nums">{formatRupiah(activeReceiptTx.subtotal)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Jasa Tuslah/Embalase:</span>
-                  <span className="tabular-nums">{formatRupiah(activeReceiptTx.totalTuslah)}</span>
+                  <span className="tabular-nums">
+                    {formatRupiah(activeReceiptTx.subtotal + activeReceiptTx.totalTuslah)}
+                  </span>
                 </div>
                 {activeReceiptTx.discountAmount > 0 && (
                   <div className="flex justify-between">
