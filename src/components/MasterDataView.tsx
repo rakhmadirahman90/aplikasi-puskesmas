@@ -15,6 +15,83 @@ interface MasterDataViewProps {
   onUpdateSystemConfig?: (configUpdate: Partial<SystemConfig>) => void;
 }
 
+const STANDARD_MEDICINE_UNITS: Array<{ value: string; label: string; category: 'obat' | 'bmhp' | 'all' }> = [
+  { value: 'Tablet', label: 'Tablet', category: 'obat' },
+  { value: 'Kaplet', label: 'Kaplet', category: 'obat' },
+  { value: 'Kapsul', label: 'Kapsul', category: 'obat' },
+  { value: 'Botol', label: 'Botol (Sirup / Drops / Suspensi / Inhaler)', category: 'all' },
+  { value: 'Strip', label: 'Strip / Blister', category: 'obat' },
+  { value: 'Ampul', label: 'Ampul (Injeksi)', category: 'obat' },
+  { value: 'Vial', label: 'Vial (Injeksi / Serbuk)', category: 'obat' },
+  { value: 'Tube', label: 'Tube (Salep / Krim / Gel)', category: 'all' },
+  { value: 'Sachet', label: 'Sachet / Kantong Serbuk', category: 'all' },
+  { value: 'Puyer', label: 'Puyer / Bungkus Racikan', category: 'obat' },
+  { value: 'Suppositoria', label: 'Suppositoria / Ovula', category: 'obat' },
+  { value: 'Nebule', label: 'Nebule / Respules', category: 'obat' },
+  { value: 'Pen', label: 'Pen / FlexPen (Insulin)', category: 'obat' },
+  { value: 'Flabot', label: 'Flabot / Labu Infus', category: 'all' },
+  { value: 'Pcs', label: 'Pcs / Buah (BMHP / Alkes)', category: 'bmhp' },
+  { value: 'Kotak', label: 'Kotak / Box', category: 'all' },
+  { value: 'Set', label: 'Set (Infus Set / Transfusi Set)', category: 'bmhp' },
+  { value: 'Roll', label: 'Roll / Gulung (Kasa / Plester)', category: 'bmhp' },
+  { value: 'Pasang', label: 'Pasang (Handscoon / Sarung Tangan)', category: 'bmhp' },
+  { value: 'Lembar', label: 'Lembar', category: 'bmhp' },
+  { value: 'Kantong', label: 'Kantong (Urine Bag / Blood Bag)', category: 'bmhp' }
+];
+
+function normalizeUnitValue(rawUnit: string): string {
+  const cleaned = String(rawUnit || '').trim();
+  if (!cleaned) return 'Tablet';
+  const lower = cleaned.toLowerCase();
+  if (lower === 'tab' || lower === 'tablet' || lower === 'tbl') return 'Tablet';
+  if (lower === 'kap' || lower === 'kaplet') return 'Kaplet';
+  if (lower === 'kaps' || lower === 'kps' || lower === 'kapsul' || lower === 'cap') return 'Kapsul';
+  if (lower === 'btl' || lower === 'botol' || lower === 'fls' || lower === 'flakon') return 'Botol';
+  if (lower === 'stp' || lower === 'strip') return 'Strip';
+  if (lower === 'amp' || lower === 'ampul') return 'Ampul';
+  if (lower === 'vl' || lower === 'vial') return 'Vial';
+  if (lower === 'tb' || lower === 'tube') return 'Tube';
+  if (lower === 'sac' || lower === 'sachet') return 'Sachet';
+  if (lower === 'pyr' || lower === 'puyer' || lower === 'bungkus') return 'Puyer';
+  if (lower === 'supp' || lower === 'suppositoria') return 'Suppositoria';
+  if (lower === 'pcs' || lower === 'bh' || lower === 'buah' || lower === 'unit') return 'Pcs';
+  if (lower === 'ktk' || lower === 'box' || lower === 'kotak' || lower === 'dos') return 'Kotak';
+  const matched = STANDARD_MEDICINE_UNITS.find(u => u.value.toLowerCase() === lower);
+  return matched ? matched.value : cleaned;
+}
+
+function generateNextMedicineId(existingMedicines: Medicine[]): string {
+  const existingIds = new Set(existingMedicines.map(m => String(m.id || '').toLowerCase()));
+  let maxNumber = 0;
+  for (const med of existingMedicines) {
+    const match = String(med.id || '').match(/^med-(\d+)$/i);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (!Number.isNaN(num) && num > maxNumber) {
+        maxNumber = num;
+      }
+    }
+  }
+  let candidateNum = maxNumber + 1;
+  let candidateId = `med-${String(candidateNum).padStart(2, '0')}`;
+  while (existingIds.has(candidateId.toLowerCase())) {
+    candidateNum += 1;
+    candidateId = `med-${String(candidateNum).padStart(2, '0')}`;
+  }
+  return candidateId;
+}
+
+function generateNextUnitId(existingUnits: UnitInfo[]): string {
+  const existingIds = new Set(existingUnits.map(u => String(u.id || '').toLowerCase()));
+  let candidateNum = existingUnits.length + 1;
+  let candidateId = `unit_${String(candidateNum).padStart(2, '0')}`;
+  while (existingIds.has(candidateId.toLowerCase())) {
+    candidateNum += 1;
+    candidateId = `unit_${String(candidateNum).padStart(2, '0')}`;
+  }
+  return candidateId;
+}
+
 export default function MasterDataView({
   medicines, units, systemConfig,
   onAddMedicine, onUpdateMedicine, onDeleteMedicine,
@@ -60,7 +137,7 @@ export default function MasterDataView({
   const [itemKind, setItemKind] = useState<'obat'|'bmhp'>('obat');
   const [itemFilter, setItemFilter] = useState<'semua'|'obat'|'bmhp'>('semua');
   const [medType, setMedType] = useState<'generik'|'paten'>('generik');
-  const [medUnit, setMedUnit] = useState('');
+  const [medUnit, setMedUnit] = useState('Tablet');
   const [medGroup, setMedGroup] = useState<'biasa'|'narkotika'|'psikotropika'>('biasa');
   const [medCompoundType, setMedCompoundType] = useState<'non-racikan'|'racikan'>('non-racikan');
   
@@ -78,13 +155,32 @@ export default function MasterDataView({
     setIsMedFormOpen(false);
     setIsUnitFormOpen(false);
     setEditingId(null);
-    setMedId(''); setMedName(''); setItemKind('obat'); setMedType('generik'); setMedUnit(''); setMedGroup('biasa'); setMedCompoundType('non-racikan');
+    setMedId(''); setMedName(''); setItemKind('obat'); setMedType('generik'); setMedUnit('Tablet'); setMedGroup('biasa'); setMedCompoundType('non-racikan');
     setUnitId(''); setUnitName(''); setUnitType('pustu'); setUnitManager(''); setUnitDesc('');
+  };
+
+  const handleOpenAddMed = () => {
+    resetForms();
+    setMedId(generateNextMedicineId(medicines));
+    setMedUnit('Tablet');
+    setIsMedFormOpen(true);
+  };
+
+  const handleOpenAddUnit = () => {
+    resetForms();
+    setUnitId(generateNextUnitId(units));
+    setIsUnitFormOpen(true);
   };
 
   const handleEditMed = (m: Medicine) => {
     resetForms();
-    setMedId(m.id); setMedName(m.name); setItemKind(m.itemKind || 'obat'); setMedType(m.type); setMedUnit(m.unit); setMedGroup(m.group); setMedCompoundType(m.compoundType);
+    setMedId(m.id);
+    setMedName(m.name);
+    setItemKind(m.itemKind || 'obat');
+    setMedType(m.type);
+    setMedUnit(normalizeUnitValue(m.unit));
+    setMedGroup(m.group);
+    setMedCompoundType(m.compoundType);
     setEditingId(m.id);
     setIsMedFormOpen(true);
   };
@@ -98,10 +194,12 @@ export default function MasterDataView({
 
   const saveMed = (e: React.FormEvent) => {
     e.preventDefault();
+    const standardizedUnit = normalizeUnitValue(medUnit);
     if(editingId) {
-      onUpdateMedicine(editingId, { name: medName, itemKind, type: medType, unit: medUnit, group: itemKind === 'bmhp' ? 'biasa' : medGroup, compoundType: itemKind === 'bmhp' ? 'non-racikan' : medCompoundType, isNarkotikaPsikotropika: itemKind === 'obat' && medGroup !== 'biasa' });
+      onUpdateMedicine(editingId, { name: medName, itemKind, type: medType, unit: standardizedUnit, group: itemKind === 'bmhp' ? 'biasa' : medGroup, compoundType: itemKind === 'bmhp' ? 'non-racikan' : medCompoundType, isNarkotikaPsikotropika: itemKind === 'obat' && medGroup !== 'biasa' });
     } else {
-      onAddMedicine({ id: medId, name: medName, itemKind, type: medType, unit: medUnit, group: itemKind === 'bmhp' ? 'biasa' : medGroup, compoundType: itemKind === 'bmhp' ? 'non-racikan' : medCompoundType, isNarkotikaPsikotropika: itemKind === 'obat' && medGroup !== 'biasa' });
+      const autoId = medId || generateNextMedicineId(medicines);
+      onAddMedicine({ id: autoId, name: medName, itemKind, type: medType, unit: standardizedUnit, group: itemKind === 'bmhp' ? 'biasa' : medGroup, compoundType: itemKind === 'bmhp' ? 'non-racikan' : medCompoundType, isNarkotikaPsikotropika: itemKind === 'obat' && medGroup !== 'biasa' });
     }
     resetForms();
   };
@@ -111,7 +209,8 @@ export default function MasterDataView({
     if(editingId) {
       onUpdateUnit(editingId, { name: unitName, type: unitType, manager: unitManager, description: unitDesc });
     } else {
-      onAddUnit({ id: unitId, name: unitName, type: unitType, manager: unitManager, description: unitDesc });
+      const autoUnitId = unitId || generateNextUnitId(units);
+      onAddUnit({ id: autoUnitId, name: unitName, type: unitType, manager: unitManager, description: unitDesc });
     }
     resetForms();
   };
@@ -148,9 +247,8 @@ export default function MasterDataView({
               <input type="text" placeholder="Pencarian..." value={searchTerm} onChange={e=>setSearchTerm(e.target.value)} className="w-full pl-9 pr-4 py-2 border rounded-lg text-sm outline-none" />
             </div>
             <button onClick={() => {
-              resetForms();
-              if(view === 'medicines') setIsMedFormOpen(true);
-              else setIsUnitFormOpen(true);
+              if(view === 'medicines') handleOpenAddMed();
+              else handleOpenAddUnit();
             }} className="bg-teal-600 text-white px-4 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2">
               <Plus className="w-4 h-4" /> {view === 'medicines' ? 'Tambah Item' : 'Tambah Unit'}
             </button>
@@ -160,24 +258,91 @@ export default function MasterDataView({
         {/* Medicine Form */}
         {isMedFormOpen && view === 'medicines' && (
           <form onSubmit={saveMed} className="p-6 bg-slate-50 border-b grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Kode Item / ID</label><input required disabled={!!editingId} value={medId} onChange={e=>setMedId(e.target.value)} className="w-full p-2 border rounded" placeholder="med-01" /></div>
-            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Nama Item</label><input required value={medName} onChange={e=>setMedName(e.target.value)} className="w-full p-2 border rounded" placeholder="Nama..." /></div>
-            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Jenis Item</label><select required value={itemKind} onChange={e=>setItemKind(e.target.value as any)} className="w-full p-2 border rounded"><option value="obat">Obat</option><option value="bmhp">BMHP</option></select></div>\n            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Tipe Obat</label>
-              <select required value={medType} onChange={e=>setMedType(e.target.value as any)} className="w-full p-2 border rounded">
-                <option value="generik">Generik</option>
-                <option value="paten">Paten</option>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-600">Kode Item / ID</label>
+                <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">Otomatis Sistem</span>
+              </div>
+              <input
+                value={medId || generateNextMedicineId(medicines)}
+                readOnly
+                disabled
+                tabIndex={-1}
+                aria-readonly="true"
+                className="w-full p-2 border border-slate-200 rounded bg-slate-100 text-slate-500 font-mono text-sm cursor-not-allowed pointer-events-none select-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600">Nama Item</label>
+              <input
+                required
+                autoFocus
+                value={medName}
+                onChange={e=>setMedName(e.target.value)}
+                className="w-full p-2 border rounded bg-white focus:ring-2 focus:ring-teal-500 outline-none"
+                placeholder="Contoh: Paracetamol 500mg / Kasa Steril..."
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600">Jenis Item</label>
+              <select
+                required
+                value={itemKind}
+                onChange={e => {
+                  const nextKind = e.target.value as 'obat' | 'bmhp';
+                  setItemKind(nextKind);
+                  if (!editingId) {
+                    if (nextKind === 'bmhp' && medUnit === 'Tablet') setMedUnit('Pcs');
+                    if (nextKind === 'obat' && medUnit === 'Pcs') setMedUnit('Tablet');
+                  }
+                }}
+                className="w-full p-2 border rounded bg-white"
+              >
+                <option value="obat">Obat</option>
+                <option value="bmhp">BMHP (Bahan Medis Habis Pakai / Alkes)</option>
               </select>
             </div>
-            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Satuan (Unit)</label><input required value={medUnit} onChange={e=>setMedUnit(e.target.value)} className="w-full p-2 border rounded" placeholder="PCS, BTL, KTK" /></div>
-            <div className={itemKind === "bmhp" ? "hidden" : "space-y-1"}><label className="text-xs font-bold text-slate-600">Grup / Kelompok</label>
-              <select required value={medGroup} onChange={e=>setMedGroup(e.target.value as any)} className="w-full p-2 border rounded">
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600">Tipe Obat</label>
+              <select required value={medType} onChange={e=>setMedType(e.target.value as any)} className="w-full p-2 border rounded bg-white">
+                <option value="generik">Generik</option>
+                <option value="paten">Paten / Bermerk</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-600">Satuan (Unit)</label>
+              <select
+                required
+                value={medUnit}
+                onChange={e=>setMedUnit(e.target.value)}
+                className="w-full p-2 border rounded bg-white font-medium text-slate-800"
+              >
+                {!STANDARD_MEDICINE_UNITS.some(u => u.value === medUnit) && medUnit && (
+                  <option value={medUnit}>{medUnit}</option>
+                )}
+                <optgroup label="Satuan Sediaan Obat">
+                  {STANDARD_MEDICINE_UNITS.filter(u => u.category === 'obat' || u.category === 'all').map(u => (
+                    <option key={`obat-${u.value}`} value={u.value}>{u.label}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Satuan BMHP & Alkes">
+                  {STANDARD_MEDICINE_UNITS.filter(u => u.category === 'bmhp').map(u => (
+                    <option key={`bmhp-${u.value}`} value={u.value}>{u.label}</option>
+                  ))}
+                </optgroup>
+              </select>
+            </div>
+            <div className={itemKind === "bmhp" ? "hidden" : "space-y-1"}>
+              <label className="text-xs font-bold text-slate-600">Grup / Kelompok</label>
+              <select required value={medGroup} onChange={e=>setMedGroup(e.target.value as any)} className="w-full p-2 border rounded bg-white">
                 <option value="biasa">Biasa</option>
                 <option value="narkotika">Narkotika</option>
                 <option value="psikotropika">Psikotropika</option>
               </select>
             </div>
-            <div className={itemKind === "bmhp" ? "hidden" : "space-y-1"}><label className="text-xs font-bold text-slate-600">Tipe Sediaan</label>
-              <select required value={medCompoundType} onChange={e=>setMedCompoundType(e.target.value as any)} className="w-full p-2 border rounded">
+            <div className={itemKind === "bmhp" ? "hidden" : "space-y-1"}>
+              <label className="text-xs font-bold text-slate-600">Tipe Sediaan</label>
+              <select required value={medCompoundType} onChange={e=>setMedCompoundType(e.target.value as any)} className="w-full p-2 border rounded bg-white">
                 <option value="non-racikan">Non-Racikan</option>
                 <option value="racikan">Racikan</option>
               </select>
@@ -192,10 +357,23 @@ export default function MasterDataView({
         {/* Unit Form */}
         {isUnitFormOpen && view === 'units' && (
           <form onSubmit={saveUnit} className="p-6 bg-slate-50 border-b grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">ID Unit</label><input required disabled={!!editingId} value={unitId} onChange={e=>setUnitId(e.target.value)} className="w-full p-2 border rounded" placeholder="id_unit" /></div>
-            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Nama Unit</label><input required value={unitName} onChange={e=>setUnitName(e.target.value)} className="w-full p-2 border rounded" placeholder="Nama..." /></div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-600">ID Unit</label>
+                <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">Otomatis Sistem</span>
+              </div>
+              <input
+                value={unitId || generateNextUnitId(units)}
+                readOnly
+                disabled
+                tabIndex={-1}
+                aria-readonly="true"
+                className="w-full p-2 border border-slate-200 rounded bg-slate-100 text-slate-500 font-mono text-sm cursor-not-allowed pointer-events-none select-none"
+              />
+            </div>
+            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Nama Unit</label><input required autoFocus value={unitName} onChange={e=>setUnitName(e.target.value)} className="w-full p-2 border rounded bg-white" placeholder="Nama..." /></div>
             <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Tipe Unit</label>
-              <select value={unitType} onChange={e=>setUnitType(e.target.value as any)} className="w-full p-2 border rounded">
+              <select value={unitType} onChange={e=>setUnitType(e.target.value as any)} className="w-full p-2 border rounded bg-white">
                 <option value="pustu">Pustu / Satelit</option>
                 <option value="poli">Poli Rawat Jalan</option>
                 <option value="igd">IGD</option>
@@ -203,8 +381,8 @@ export default function MasterDataView({
                 <option value="gudang">Gudang Farmasi</option>
               </select>
             </div>
-            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Nama Pegawai / APJ</label><input required value={unitManager} onChange={e=>setUnitManager(e.target.value)} className="w-full p-2 border rounded" placeholder="Nama..." /></div>
-            <div className="space-y-1 col-span-1 md:col-span-2"><label className="text-xs font-bold text-slate-600">Deskripsi (Opsional)</label><input value={unitDesc} onChange={e=>setUnitDesc(e.target.value)} className="w-full p-2 border rounded" placeholder="..." /></div>
+            <div className="space-y-1"><label className="text-xs font-bold text-slate-600">Nama Pegawai / APJ</label><input required value={unitManager} onChange={e=>setUnitManager(e.target.value)} className="w-full p-2 border rounded bg-white" placeholder="Nama..." /></div>
+            <div className="space-y-1 col-span-1 md:col-span-2"><label className="text-xs font-bold text-slate-600">Deskripsi (Opsional)</label><input value={unitDesc} onChange={e=>setUnitDesc(e.target.value)} className="w-full p-2 border rounded bg-white" placeholder="..." /></div>
             <div className="col-span-1 md:col-span-2 flex justify-end gap-2 mt-2">
               <button type="button" onClick={resetForms} className="px-4 py-2 border rounded-lg text-sm font-semibold">Batal</button>
               <button type="submit" className="px-4 py-2 bg-teal-600 text-white rounded-lg text-sm font-semibold">Simpan Data</button>
