@@ -248,22 +248,34 @@ export default function SuratPesananPbfView({
     }
   }, [orders]);
 
-  // Pharmacy & APJ Identity Profile
+  // Pharmacy & APJ Identity Profile (including Logo & TTD Digital APJ)
   const [pharmacyProfile, setPharmacyProfile] = useState(() => {
-    try {
-      const raw = localStorage.getItem(PHARMACY_PROFILE_STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
-    } catch {
-      // ignore
-    }
-    return {
+    const defaults = {
       pharmacyName: isCommercialMode ? 'Apotek Sehat Mandiri' : 'Instalasi Farmasi Puskesmas',
       siaNo: 'SIA: 503/018/APT-DINKES/2026',
       pharmacyAddress: 'Jl. Bau Massepe No. 45, Kota Parepare',
       apjName: userName.toLowerCase().includes('apt') ? userName : 'apt. Ami Rahmawati, S.Farm.',
-      sipaNo: 'SIPA: 446/092/SIPA-APT/2026'
+      sipaNo: 'SIPA: 446/092/SIPA-APT/2026',
+      customLogoDataUrl: '',
+      customSignatureDataUrl: '',
+      showDigitalSignature: true,
+      showPharmacyStamp: true
     };
+    try {
+      const raw = localStorage.getItem(PHARMACY_PROFILE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return { ...defaults, ...parsed };
+      }
+    } catch {
+      // ignore
+    }
+    return defaults;
   });
+
+  const [showBrandingModal, setShowBrandingModal] = useState<boolean>(false);
+  const signatureCanvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  const [isDrawingSig, setIsDrawingSig] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -272,6 +284,247 @@ export default function SuratPesananPbfView({
       // ignore
     }
   }, [pharmacyProfile]);
+
+  // Helper: Generate crisp PNG DataURL for Default Pharmacy Logo (for both HTML & jsPDF)
+  const defaultLogoDataUrl = useMemo(() => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 240;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+
+      // Outer rounded emblem shield
+      ctx.fillStyle = '#065f46';
+      ctx.beginPath();
+      ctx.arc(120, 120, 110, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner gold ring
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(120, 120, 96, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // White inner circle
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(120, 120, 86, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Green Medical/Pharmacy Cross
+      ctx.fillStyle = '#059669';
+      ctx.fillRect(102, 54, 36, 132);
+      ctx.fillRect(54, 102, 132, 36);
+
+      // Bowl of Hygieia / Mortar silhouette in center
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(120, 124, 22, 0, Math.PI, false);
+      ctx.fill();
+      ctx.fillRect(104, 144, 32, 6);
+
+      return canvas.toDataURL('image/png');
+    } catch {
+      return '';
+    }
+  }, []);
+
+  // Helper: Generate realistic PNG DataURL for Default APJ Digital Signature + Official Pharmacy Stamp
+  const buildApjSignatureDataUrl = (
+    apjNameText: string,
+    sipaText: string,
+    pharmacyNameText: string,
+    includeStamp: boolean
+  ): string => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 520;
+      canvas.height = 210;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 1. Official Pharmacy Stamp (Stempel Apotek) on the left-center
+      if (includeStamp) {
+        ctx.save();
+        ctx.translate(155, 105);
+        ctx.rotate(-0.12);
+        ctx.strokeStyle = 'rgba(13, 148, 136, 0.72)';
+        ctx.fillStyle = 'rgba(13, 148, 136, 0.78)';
+        ctx.lineWidth = 3.5;
+
+        // Outer stamp circle
+        ctx.beginPath();
+        ctx.arc(0, 0, 74, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner stamp circle
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 66, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Horizontal center banner
+        ctx.fillStyle = 'rgba(240, 253, 250, 0.9)';
+        ctx.fillRect(-70, -18, 140, 36);
+        ctx.strokeRect(-70, -18, 140, 36);
+
+        ctx.fillStyle = 'rgba(15, 118, 110, 0.88)';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        const shortPharm = (pharmacyNameText || 'APOTEK SEHAT MANDIRI').toUpperCase().slice(0, 22);
+        ctx.fillText(shortPharm, 0, -34);
+        ctx.font = 'bold 10px sans-serif';
+        ctx.fillText('SURAT PESANAN RESMI', 0, -3);
+        ctx.font = 'bold 9px sans-serif';
+        ctx.fillText('APOTEKER PENANGGUNG JAWAB', 0, 11);
+        ctx.font = 'bold 9px monospace';
+        ctx.fillText('★ TERVERIFIKASI ★', 0, 42);
+        ctx.restore();
+      }
+
+      // 2. Stylized Handwritten APJ Signature in deep blue/navy ink
+      ctx.save();
+      ctx.strokeStyle = '#1e3a8a';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Initial flourish stroke
+      ctx.beginPath();
+      ctx.moveTo(165, 135);
+      ctx.bezierCurveTo(185, 45, 225, 45, 215, 125);
+      ctx.bezierCurveTo(210, 150, 245, 70, 265, 95);
+      ctx.bezierCurveTo(280, 115, 295, 65, 315, 108);
+      ctx.bezierCurveTo(335, 135, 365, 55, 395, 92);
+      ctx.bezierCurveTo(415, 115, 440, 88, 465, 78);
+      ctx.stroke();
+
+      // Signature underline loop
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(175, 148);
+      ctx.bezierCurveTo(260, 128, 370, 125, 455, 136);
+      ctx.bezierCurveTo(415, 152, 290, 158, 225, 162);
+      ctx.stroke();
+
+      // Digital verification micro-caption
+      ctx.fillStyle = '#0f766e';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`TTD DIGITAL APJ • ${(sipaText || 'SIPA').slice(0, 28)}`, 175, 186);
+      ctx.restore();
+
+      return canvas.toDataURL('image/png');
+    } catch {
+      return '';
+    }
+  };
+
+  const activeLogoDataUrl = pharmacyProfile.customLogoDataUrl || defaultLogoDataUrl;
+
+  const getActiveSignatureDataUrl = (sp?: PurchaseOrderPbf) => {
+    if (pharmacyProfile.customSignatureDataUrl) {
+      return pharmacyProfile.customSignatureDataUrl;
+    }
+    return buildApjSignatureDataUrl(
+      sp?.apjName || pharmacyProfile.apjName,
+      sp?.sipaNo || pharmacyProfile.sipaNo,
+      sp?.pharmacyName || pharmacyProfile.pharmacyName,
+      pharmacyProfile.showPharmacyStamp !== false
+    );
+  };
+
+  const handleUploadLogoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPharmacyProfile((p: any) => ({ ...p, customLogoDataUrl: reader.result }));
+        onNotify?.('success', 'Logo Apotek berhasil diperbarui dan siap ditampilkan pada Surat Pesanan (SP).');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadSignatureFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPharmacyProfile((p: any) => ({
+          ...p,
+          customSignatureDataUrl: reader.result,
+          showDigitalSignature: true
+        }));
+        onNotify?.('success', 'File TTD Digital APJ berhasil disimpan untuk Surat Pesanan.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Interactive Signature Pad Canvas Handlers
+  const startDrawingSignature = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const x = ((clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((clientY - rect.top) / rect.height) * canvas.height;
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    setIsDrawingSig(true);
+  };
+
+  const moveDrawingSignature = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    if (!isDrawingSig) return;
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const x = ((clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((clientY - rect.top) / rect.height) * canvas.height;
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const endDrawingSignature = () => {
+    if (!isDrawingSig) return;
+    setIsDrawingSig(false);
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const dataUrl = canvas.toDataURL('image/png');
+    setPharmacyProfile((p: any) => ({
+      ...p,
+      customSignatureDataUrl: dataUrl,
+      showDigitalSignature: true
+    }));
+  };
+
+  const clearSignatureCanvas = () => {
+    const canvas = signatureCanvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    setPharmacyProfile((p: any) => ({ ...p, customSignatureDataUrl: '' }));
+    onNotify?.('info', 'Menggunakan TTD Digital APJ & Stempel Apotek otomatis.');
+  };
 
   // Form states
   const [showCreateForm, setShowCreateForm] = useState<boolean>(true);
@@ -425,10 +678,19 @@ export default function SuratPesananPbfView({
     );
   };
 
-  // Generate PDF Document for SP
+  // Generate PDF Document for SP (including Pharmacy Logo & APJ Digital Signature)
   const createSpPdfDoc = (sp: PurchaseOrderPbf): jsPDF => {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const pageW = doc.internal.pageSize.getWidth();
+
+    // Embed Logo Apotek on left side of Letterhead
+    if (activeLogoDataUrl && activeLogoDataUrl.startsWith('data:image/')) {
+      try {
+        doc.addImage(activeLogoDataUrl, 'PNG', 16, 10, 17, 17);
+      } catch {
+        // ignore logo image error
+      }
+    }
 
     // Letterhead / Kop Apotek
     doc.setFont('helvetica', 'bold');
@@ -549,8 +811,8 @@ export default function SuratPesananPbfView({
     }
 
     // Signature block
-    y = Math.max(y + 4, 215);
-    if (y > 245) {
+    y = Math.max(y + 4, 210);
+    if (y > 240) {
       doc.addPage();
       y = 35;
     }
@@ -558,18 +820,32 @@ export default function SuratPesananPbfView({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.text('Penerima Pesanan (PBF),', 22, y + 5);
-    doc.text('_____________________________', 18, y + 28);
+    doc.text('_____________________________', 18, y + 32);
     doc.setFontSize(8);
-    doc.text('Tanda Tangan & Stempel PBF', 22, y + 33);
+    doc.text('Tanda Tangan & Stempel PBF', 22, y + 37);
 
     doc.setFontSize(9.5);
-    doc.text(`Parepare, ${sp.date}`, pageW - 75, y);
-    doc.text('Apoteker Penanggung Jawab,', pageW - 75, y + 5);
+    doc.text(`Parepare, ${sp.date}`, pageW - 78, y);
+    doc.text('Apoteker Penanggung Jawab,', pageW - 78, y + 5);
+
+    // Embed TTD Digital APJ (+ Stempel Apotek) into PDF
+    if (pharmacyProfile.showDigitalSignature !== false) {
+      const sigUrl = getActiveSignatureDataUrl(sp);
+      if (sigUrl && sigUrl.startsWith('data:image/')) {
+        try {
+          doc.addImage(sigUrl, 'PNG', pageW - 84, y + 6.5, 58, 22);
+        } catch {
+          // ignore signature image error
+        }
+      }
+    }
+
     doc.setFont('helvetica', 'bold');
-    doc.text(sp.apjName, pageW - 75, y + 28);
+    doc.setFontSize(9.5);
+    doc.text(sp.apjName, pageW - 78, y + 32);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.text(sp.sipaNo, pageW - 75, y + 33);
+    doc.text(sp.sipaNo, pageW - 78, y + 37);
 
     return doc;
   };
@@ -696,26 +972,218 @@ export default function SuratPesananPbfView({
     <div className="space-y-6" id="sp-pbf-container">
       {/* Header Banner */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs flex flex-wrap items-center justify-between gap-4 print:hidden">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase tracking-wider mb-1">
-            <Sparkles className="w-3 h-3" /> Pengadaan & Pemesanan Resmi Apotek ke PBF
+        <div className="flex items-center gap-3.5">
+          {activeLogoDataUrl && (
+            <img
+              src={activeLogoDataUrl}
+              alt="Logo Apotek"
+              className="w-12 h-12 rounded-xl border border-emerald-200 bg-emerald-50/40 object-contain p-1 shrink-0 shadow-2xs"
+            />
+          )}
+          <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+              <Sparkles className="w-3 h-3" /> Pengadaan & Pemesanan Resmi Apotek ke PBF
+            </div>
+            <h3 className="text-lg sm:text-xl font-bold text-slate-900 font-display">
+              Surat Pesanan (SP) Obat & BMHP ke PBF
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Dilengkapi <b>Logo Apotek</b> pada Kop Surat &amp; <b>Tanda Tangan Digital (TTD Digital) APJ + Stempel Resmi</b> untuk cetak maupun kirim file PDF.
+            </p>
           </div>
-          <h3 className="text-lg sm:text-xl font-bold text-slate-900 font-display">
-            Surat Pesanan (SP) Obat & BMHP ke PBF
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Buat Surat Pesanan resmi (Reguler, Prekursor, OOT, Psikotropika, Narkotika, Alkes), cetak lembar resmi bertanda tangan APJ, atau kirim file PDF/Excel langsung ke PBF.
-          </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreateForm((v) => !v)}
-          className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
-        >
-          <Plus className="w-4 h-4" />
-          {showCreateForm ? 'Sembunyikan Form SP' : 'Buat Surat Pesanan (SP) Baru'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowBrandingModal((v) => !v)}
+            className="px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5 transition"
+            id="toggle-logo-ttd-settings-btn"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            {showBrandingModal ? 'Tutup Pengaturan Logo & TTD' : 'Atur Logo Apotek & TTD Digital APJ'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((v) => !v)}
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
+          >
+            <Plus className="w-4 h-4" />
+            {showCreateForm ? 'Sembunyikan Form SP' : 'Buat Surat Pesanan (SP) Baru'}
+          </button>
+        </div>
       </div>
+
+      {/* PANEL PENGATURAN LOGO APOTEK & TTD DIGITAL APJ */}
+      {showBrandingModal && (
+        <div className="bg-emerald-50/70 border-2 border-emerald-200 rounded-2xl p-5 space-y-4 print:hidden" id="sp-branding-signature-panel">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/80 pb-3">
+            <div>
+              <h4 className="text-sm font-bold text-emerald-950 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-emerald-600" />
+                Pengaturan Logo Apotek (Kop SP) &amp; Tanda Tangan Digital (TTD) APJ
+              </h4>
+              <p className="text-xs text-emerald-800">
+                Logo Apotek dan TTD Digital APJ otomatis tercetak pada lembar Surat Pesanan (SP) dan file PDF yang dikirim ke PBF.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBrandingModal(false)}
+              className="px-3 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+            >
+              Selesai
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Kolom 1: Logo Apotek */}
+            <div className="bg-white rounded-xl border border-emerald-200 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  1. Logo Apotek pada Kop Surat Pesanan
+                </span>
+                {pharmacyProfile.customLogoDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPharmacyProfile((p: any) => ({ ...p, customLogoDataUrl: '' }))
+                    }
+                    className="text-[11px] font-bold text-rose-600 hover:underline"
+                  >
+                    Reset ke Logo Default Apotek
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-4">
+                <div className="w-20 h-20 rounded-2xl border-2 border-emerald-200 bg-slate-50 flex items-center justify-center p-2 shrink-0">
+                  {activeLogoDataUrl ? (
+                    <img
+                      src={activeLogoDataUrl}
+                      alt="Preview Logo Apotek"
+                      className="max-w-full max-h-full object-contain"
+                    />
+                  ) : (
+                    <Building2 className="w-8 h-8 text-emerald-600" />
+                  )}
+                </div>
+                <div className="space-y-2 flex-1">
+                  <p className="text-xs text-slate-600">
+                    Gunakan logo resmi apotek bawaan atau unggah file gambar logo apotek Anda sendiri (PNG/JPG).
+                  </p>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Unggah Logo Apotek (PNG/JPG)</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleUploadLogoFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Kolom 2: TTD Digital APJ & Stempel Apotek */}
+            <div className="bg-white rounded-xl border border-emerald-200 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  2. TTD Digital APJ &amp; Stempel Resmi Apotek
+                </span>
+                <div className="flex items-center gap-3 text-xs">
+                  <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pharmacyProfile.showDigitalSignature !== false}
+                      onChange={(e) =>
+                        setPharmacyProfile((p: any) => ({
+                          ...p,
+                          showDigitalSignature: e.target.checked
+                        }))
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Tampilkan TTD Digital
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pharmacyProfile.showPharmacyStamp !== false}
+                      onChange={(e) =>
+                        setPharmacyProfile((p: any) => ({
+                          ...p,
+                          showPharmacyStamp: e.target.checked,
+                          customSignatureDataUrl: ''
+                        }))
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Sertakan Stempel Apotek
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div className="border border-slate-200 rounded-xl bg-slate-50 p-2 flex flex-col items-center justify-center min-h-[100px]">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase mb-1">
+                    Pratinjau TTD Digital Aktif
+                  </span>
+                  {pharmacyProfile.showDigitalSignature !== false ? (
+                    <img
+                      src={getActiveSignatureDataUrl()}
+                      alt="Preview TTD Digital APJ"
+                      className="h-20 object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs text-slate-400 italic py-6">
+                      TTD Digital dinonaktifkan (Tanda tangan basah)
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[10px] font-bold text-slate-500 uppercase">
+                    Gambar TTD Sendiri di Pad atau Unggah File TTD:
+                  </span>
+                  <canvas
+                    ref={signatureCanvasRef}
+                    width={320}
+                    height={110}
+                    onMouseDown={startDrawingSignature}
+                    onMouseMove={moveDrawingSignature}
+                    onMouseUp={endDrawingSignature}
+                    onMouseLeave={endDrawingSignature}
+                    onTouchStart={startDrawingSignature}
+                    onTouchMove={moveDrawingSignature}
+                    onTouchEnd={endDrawingSignature}
+                    className="w-full h-20 border-2 border-dashed border-indigo-300 rounded-lg bg-white cursor-crosshair touch-none"
+                    title="Goreskan tanda tangan APJ di sini"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={clearSignatureCanvas}
+                      className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold"
+                    >
+                      Gunakan TTD &amp; Stempel Otomatis
+                    </button>
+                    <label className="px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold cursor-pointer">
+                      Unggah Gambar TTD
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadSignatureFile}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Low Stock Quick Restock Strip */}
       {lowStockMedicines.length > 0 && showCreateForm && (
@@ -1119,7 +1587,7 @@ export default function SuratPesananPbfView({
               Daftar Surat Pesanan (SP) ke PBF ({orders.length} Dokumen)
             </h4>
             <p className="text-xs text-slate-500">
-              Cetak lembar SP resmi, unduh PDF/Excel, kirim file ke PBF, atau tarik ke Penerimaan Faktur saat barang tiba.
+              Cetak lembar SP resmi (lengkap Logo Apotek &amp; TTD Digital APJ), unduh PDF/Excel, kirim file ke PBF, atau tarik ke Penerimaan Faktur.
             </p>
           </div>
         </div>
@@ -1261,10 +1729,28 @@ export default function SuratPesananPbfView({
                   Pratinjau Cetak & Kirim File Surat Pesanan (SP) ke PBF
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Format resmi BPOM/Kemenkes lengkap dengan jumlah angka & huruf terbilang.
+                  Dilengkapi Logo Apotek, jumlah angka &amp; huruf terbilang, serta TTD Digital APJ.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPharmacyProfile((p: any) => ({
+                      ...p,
+                      showDigitalSignature: p.showDigitalSignature === false ? true : false
+                    }))
+                  }
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1 ${
+                    pharmacyProfile.showDigitalSignature !== false
+                      ? 'bg-teal-50 border-teal-200 text-teal-800'
+                      : 'bg-slate-100 border-slate-200 text-slate-600'
+                  }`}
+                  title="Tampilkan / Sembunyikan TTD Digital APJ"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {pharmacyProfile.showDigitalSignature !== false ? 'TTD Digital APJ: Aktif' : 'TTD Digital: Nonaktif'}
+                </button>
                 <button
                   type="button"
                   onClick={() => handleDownloadPdfSp(activePreviewSp)}
@@ -1304,16 +1790,43 @@ export default function SuratPesananPbfView({
             </div>
 
             {/* Official Printable SP Sheet */}
-            <div className="border border-slate-300 rounded-xl p-6 sm:p-8 bg-white text-slate-900 space-y-5 font-sans">
-              {/* Kop Apotek */}
-              <div className="text-center border-b-2 border-slate-900 pb-3">
-                <div className="text-lg font-black tracking-wide uppercase">
-                  {activePreviewSp.pharmacyName}
+            <div
+              className="border border-slate-300 rounded-xl p-6 sm:p-8 bg-white text-slate-900 space-y-5 font-sans"
+              id="sp-pbf-printable-sheet"
+            >
+              {/* Kop Apotek dengan Logo Resmi Apotek */}
+              <div className="border-b-2 border-slate-900 pb-3.5 flex items-center justify-between gap-4">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 flex items-center justify-center">
+                  {activeLogoDataUrl ? (
+                    <img
+                      src={activeLogoDataUrl}
+                      alt="Logo Apotek"
+                      className="w-16 h-16 sm:w-20 sm:h-20 object-contain"
+                      id="sp-header-pharmacy-logo"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-full bg-emerald-700 text-white flex items-center justify-center font-black text-lg">
+                      APT
+                    </div>
+                  )}
                 </div>
-                <div className="text-xs font-semibold text-slate-700 mt-0.5">
-                  {activePreviewSp.siaNo} • Apoteker Penanggung Jawab: {activePreviewSp.apjName} ({activePreviewSp.sipaNo})
+                <div className="text-center flex-1">
+                  <div className="text-lg sm:text-xl font-black tracking-wide uppercase text-slate-900">
+                    {activePreviewSp.pharmacyName}
+                  </div>
+                  <div className="text-xs font-semibold text-slate-700 mt-0.5">
+                    {activePreviewSp.siaNo} • Apoteker Penanggung Jawab: {activePreviewSp.apjName} ({activePreviewSp.sipaNo})
+                  </div>
+                  <div className="text-xs text-slate-600">{activePreviewSp.pharmacyAddress}</div>
                 </div>
-                <div className="text-xs text-slate-600">{activePreviewSp.pharmacyAddress}</div>
+                <div className="w-16 sm:w-20 shrink-0 hidden sm:flex flex-col items-end justify-center text-right">
+                  <span className="px-2 py-0.5 rounded border border-emerald-700 text-emerald-800 text-[9px] font-black uppercase tracking-wider">
+                    DOKUMEN RESMI
+                  </span>
+                  <span className="text-[9px] font-mono text-slate-500 mt-0.5">
+                    SP-{activePreviewSp.category.toUpperCase()}
+                  </span>
+                </div>
               </div>
 
               {/* Title */}
@@ -1400,27 +1913,45 @@ export default function SuratPesananPbfView({
                 </div>
               )}
 
-              {/* Signatures */}
-              <div className="grid grid-cols-2 gap-6 pt-6 text-xs">
-                <div className="text-center space-y-14">
+              {/* Signatures with Digital APJ Signature & Official Pharmacy Stamp */}
+              <div className="grid grid-cols-2 gap-6 pt-4 text-xs items-end">
+                <div className="text-center flex flex-col justify-between min-h-[150px]">
                   <div>
                     <div className="text-slate-500">Diterima oleh PBF,</div>
                     <div className="font-semibold">{activePreviewSp.pbfName}</div>
                   </div>
-                  <div>
+                  <div className="pt-12">
                     <div className="border-b border-slate-400 w-48 mx-auto" />
                     <div className="text-[10px] text-slate-500 mt-1">
                       Tanda Tangan & Stempel PBF
                     </div>
                   </div>
                 </div>
-                <div className="text-center space-y-14">
+
+                <div className="text-center flex flex-col justify-between min-h-[150px]" id="sp-apj-signature-block">
                   <div>
                     <div>Parepare, {activePreviewSp.date}</div>
                     <div className="font-semibold">Apoteker Penanggung Jawab,</div>
                   </div>
+
+                  {/* TTD Digital APJ + Stempel Resmi Apotek */}
+                  <div className="my-1 flex flex-col items-center justify-center min-h-[78px]">
+                    {pharmacyProfile.showDigitalSignature !== false ? (
+                      <>
+                        <img
+                          src={getActiveSignatureDataUrl(activePreviewSp)}
+                          alt={`TTD Digital ${activePreviewSp.apjName}`}
+                          className="h-20 sm:h-24 object-contain mx-auto select-none"
+                          id="sp-apj-digital-signature-img"
+                        />
+                      </>
+                    ) : (
+                      <div className="h-16" />
+                    )}
+                  </div>
+
                   <div>
-                    <div className="font-bold underline">{activePreviewSp.apjName}</div>
+                    <div className="font-bold underline text-slate-900">{activePreviewSp.apjName}</div>
                     <div className="text-[11px] text-slate-600">{activePreviewSp.sipaNo}</div>
                   </div>
                 </div>

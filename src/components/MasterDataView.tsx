@@ -215,8 +215,18 @@ export default function MasterDataView({
     resetForms();
   };
 
-  const filteredMedicines = medicines.filter(m => (itemFilter === 'semua' || (m.itemKind || 'obat') === itemFilter) && (String(m?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(m?.id || '').toLowerCase().includes(searchTerm.toLowerCase())));
-  const filteredUnits = units.filter(u => String(u?.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredMedicines = [...medicines]
+    .filter(
+      m =>
+        (itemFilter === 'semua' || (m.itemKind || 'obat') === itemFilter) &&
+        (String(m?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+          String(m?.id || '').toLowerCase().includes(searchTerm.toLowerCase()))
+    )
+    .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' }));
+
+  const filteredUnits = [...units]
+    .filter(u => String(u?.name || '').toLowerCase().includes(searchTerm.toLowerCase()))
+    .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' }));
 
   return (
     <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300 pb-10">
@@ -469,12 +479,12 @@ export default function MasterDataView({
           <div className="p-4">
             {view === "medicines" && <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
               <div className="flex gap-2 overflow-x-auto">{(["semua","obat","bmhp"] as const).map(f => <button key={f} onClick={()=>setItemFilter(f)} className={`shrink-0 px-4 py-2 rounded-xl text-xs font-bold border transition-all ${itemFilter===f ? "bg-teal-600 text-white border-teal-600 shadow-sm" : "bg-white text-slate-600 border-slate-200 hover:border-teal-300"}`}>{f === "semua" ? `Semua (${medicines.length})` : f === "obat" ? `Obat (${medicines.filter(m=>(m.itemKind||'obat')==='obat').length})` : `BMHP (${medicines.filter(m=>m.itemKind==='bmhp').length})`}</button>)}</div>
-              <div className="text-xs text-slate-500 font-medium">{filteredMedicines.length} item ditampilkan</div>
+              <div className="text-xs text-slate-500 font-medium">{filteredMedicines.length} item ditampilkan (Urutan Abjad A–Z)</div>
             </div>}
             {view === 'medicines' ? <>
               <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full min-w-[920px] text-left text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3 w-14">No.</th><th className="px-4 py-3">Nama Item</th><th className="px-4 py-3">Kategori</th><th className="px-4 py-3">Satuan</th><th className="px-4 py-3">Tipe</th><th className="px-4 py-3">Kelompok</th><th className="px-4 py-3">Sediaan</th><th className="px-4 py-3 text-right">Aksi</th></tr></thead>
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3 w-14">No.</th><th className="px-4 py-3">Nama Item (A–Z)</th><th className="px-4 py-3">Kategori</th><th className="px-4 py-3">Satuan</th><th className="px-4 py-3">Tipe</th><th className="px-4 py-3">Kelompok</th><th className="px-4 py-3">Sediaan</th><th className="px-4 py-3 text-right">Aksi</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">{filteredMedicines.map((m,i)=><tr key={m.id} className="hover:bg-teal-50/40 transition-colors"><td className="px-4 py-3 text-slate-400">{i+1}</td><td className="px-4 py-3"><div className="font-bold text-slate-800">{m.name}</div><div className="font-mono text-[10px] text-slate-400 mt-0.5">{m.id}</div></td><td className="px-4 py-3"><span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-extrabold ${m.itemKind==='bmhp'?'bg-sky-50 text-sky-700':'bg-emerald-50 text-emerald-700'}`}>{m.itemKind==='bmhp'?'BMHP':'OBAT'}</span></td><td className="px-4 py-3 font-semibold text-slate-600">{m.unit||'—'}</td><td className="px-4 py-3 text-slate-600">{m.type==='tidak-ditentukan'?'—':m.type}</td><td className="px-4 py-3 text-slate-600">{m.itemKind==='bmhp'||m.group==='tidak-ditentukan'?'—':m.group}</td><td className="px-4 py-3 text-slate-600">{m.itemKind==='bmhp'||m.compoundType==='tidak-ditentukan'?'—':m.compoundType}</td><td className="px-4 py-3 text-right whitespace-nowrap"><button title="Edit" onClick={()=>handleEditMed(m)} className="p-2 rounded-lg text-blue-600 hover:bg-blue-50"><Edit className="w-4 h-4"/></button><button title="Hapus" onClick={()=>onDeleteMedicine(m.id)} className="p-2 rounded-lg text-red-600 hover:bg-red-50"><Trash2 className="w-4 h-4"/></button></td></tr>)}</tbody>
                 </table>
               </div>

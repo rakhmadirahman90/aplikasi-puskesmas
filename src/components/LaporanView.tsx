@@ -81,6 +81,47 @@ export default function LaporanView({
   const [financeSourceFilter, setFinanceSourceFilter] = useState<'ALL' | 'DAK' | 'DAU' | 'Program'>('ALL');
   const [napzaGroupFilter, setNapzaGroupFilter] = useState<'ALL' | 'narkotika' | 'psikotropika'>('ALL');
   const [expandedDrugId, setExpandedDrugId] = useState<string | null>(null);
+  const [opnameNotesMap, setOpnameNotesMap] = useState<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    try {
+      const savedNotes = localStorage.getItem('sifp_opname_notes_v1');
+      if (savedNotes) {
+        Object.assign(map, JSON.parse(savedNotes));
+      }
+      const savedHistory = localStorage.getItem('sifp_live_opname_history_v1');
+      if (savedHistory) {
+        const parsed = JSON.parse(savedHistory);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((rec: any) => {
+            if (rec?.medicineId && rec?.reason && !map[rec.medicineId]) {
+              map[rec.medicineId] = String(rec.reason);
+            }
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return map;
+  });
+
+  const handleUpdateOpnameNote = (medId: string, noteValue: string) => {
+    setOpnameNotesMap((prev) => {
+      const next = { ...prev, [medId]: noteValue };
+      try {
+        localStorage.setItem('sifp_opname_notes_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const sortedMedicines = useMemo(() => {
+    return [...medicines].sort((a, b) =>
+      String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' })
+    );
+  }, [medicines]);
 
   type OfficialReportRow = { category:'OBAT'|'BMHP'; no:number; name:string; unit:string; source:string; unit_price:number|null; opening_qty:number|null; opening_value:number|null; receipt_qty:number|null; receipt_value:number|null; available_qty:number|null; available_value:number|null; usage_qty:number|null; usage_value:number|null; return_qty:number|null; return_value:number|null; closing_qty:number|null; closing_value:number|null };
   type OfficialReport = { id:string; period:string; title:string; facility:string; source_title:string; address?:string; email?:string; website?:string; rows:OfficialReportRow[]; totals:Record<string,any> };
@@ -234,7 +275,9 @@ export default function LaporanView({
       txCount: filteredSales.length,
       byMonth: Array.from(byMonthMap.values()).sort((a, b) => b.month.localeCompare(a.month)),
       byEmployee: Array.from(byEmployeeMap.values()).sort((a, b) => b.netRevenue - a.netRevenue),
-      byItem: Array.from(byItemMap.values()).sort((a, b) => b.revenue - a.revenue)
+      byItem: Array.from(byItemMap.values()).sort((a, b) =>
+        String(a.medicineName || '').localeCompare(String(b.medicineName || ''), 'id', { sensitivity: 'base' })
+      )
     };
   }, [posTransactions, selectedSalesMonth, receipts, stocks]);
 
@@ -301,7 +344,7 @@ export default function LaporanView({
 
   // 1. LAPORAN STOK OPNAME PERSIDIAAN BULANAN
   const stokOpnameData = useMemo(() => {
-    return medicines.map(med => {
+    return sortedMedicines.map(med => {
       if (isCommercialMode) {
         const apotekStockObj = stocks['ruang_farmasi']?.[med.id];
         const apotekQty = apotekStockObj?.total || 0;
@@ -365,7 +408,7 @@ export default function LaporanView({
         valueEstimation
       };
     });
-  }, [medicines, units, stocks, isCommercialMode]);
+  }, [sortedMedicines, units, stocks, isCommercialMode]);
 
   // Overall financial value sum
   const totalStockValuation = useMemo(() => {
@@ -374,7 +417,7 @@ export default function LaporanView({
 
   // 7. RINGKASAN MUTASI & STOK BARANG
   const mutasiStokData = useMemo(() => {
-    return medicines.map(med => {
+    return sortedMedicines.map(med => {
       // 1. Stok Akhir (Physical sum across all units)
       let stokAkhir = 0;
       units.forEach(unit => {
@@ -404,13 +447,13 @@ export default function LaporanView({
         valueEstimation
       };
     });
-  }, [stokOpnameData, medicines, units, stocks, transactionLedger]);
+  }, [stokOpnameData, sortedMedicines, units, stocks, transactionLedger]);
 
 
   // 2. LAPORAN KEUANGAN DINAS KESEHATAN
   // Source attribution follows batch provenance across Gudang, Ruang Farmasi, units and jejaring.
   const keuanganDinasData = useMemo(() => {
-    return medicines.map(med => {
+    return sortedMedicines.map(med => {
       let gudangQty = 0;
       let satelliteQty = 0;
       let valuation = 0;
@@ -427,12 +470,12 @@ export default function LaporanView({
       });
       return { medicine: med, gudangQty, satelliteQty, combinedTotal: gudangQty + satelliteQty, price: GET_DRUG_PRICE(med.id), valuation };
     }).filter(item => item.combinedTotal > 0);
-  }, [medicines, stocks, financeSourceFilter, units]);
+  }, [sortedMedicines, stocks, financeSourceFilter, units]);
 
   // 3. LAPORAN KEUANGAN JKN (PEMBELIAN SENDIRI)
   // JKN is calculated from actual batch provenance in every location; no patent/generic approximation.
   const keuanganJKNData = useMemo(() => {
-    return medicines.map(med => {
+    return sortedMedicines.map(med => {
       let gudangQty = 0;
       let apotekQty = 0;
       let otherUnitQty = 0;
@@ -448,12 +491,12 @@ export default function LaporanView({
       });
       return { medicine: med, gudangQty, apotekQty, otherUnitQty, combinedTotal: gudangQty + apotekQty + otherUnitQty, price: GET_DRUG_PRICE(med.id), valuation };
     }).filter(item => item.combinedTotal > 0);
-  }, [medicines, stocks, units]);
+  }, [sortedMedicines, stocks, units]);
 
 
   // 4. LAPORAN NARKOTIKA & PSIKOTROPIKA (NAPZA)
   const napzaData = useMemo(() => {
-    return medicines.filter(med => {
+    return sortedMedicines.filter(med => {
       if (napzaGroupFilter === 'ALL') return med.isNarkotikaPsikotropika;
       return med.group === napzaGroupFilter;
     }).map(med => {
@@ -499,7 +542,7 @@ export default function LaporanView({
         globalStock: isCommercialMode ? stokApotek : stokGudang + stokApotek + totalUnitStok
       };
     });
-  }, [medicines, stocks, napzaGroupFilter, prescriptions, usages, posTransactions, units, isCommercialMode]);
+  }, [sortedMedicines, stocks, napzaGroupFilter, prescriptions, usages, posTransactions, units, isCommercialMode]);
 
 
   // 5. LAPORAN PEKERJAAN KEFARMASIAN
@@ -637,11 +680,11 @@ export default function LaporanView({
     if (type === 'stok_opname') {
       const filename = `Laporan_Stok_Opname_${isCommercialMode ? 'Apotek' : 'SIFP'}_${currentDateStr}.csv`;
       const headers = isCommercialMode
-        ? ['Sediaan Farmasi', 'Kategori', 'Satuan', 'Stok Apotek', 'Harga Modal / HNA (Rp)', 'Estimasi Nilai Aset (Rp)']
+        ? ['Sediaan Farmasi', 'Kategori', 'Satuan', 'Stok Apotek', 'Harga Modal / HNA (Rp)', 'Estimasi Nilai Aset (Rp)', 'Keterangan (Penyebab Selisih)']
         : [
             'Sediaan Farmasi', 'Kategori', 'Satuan', 'Gudang', 'Apotek', 
             'Pustu', 'IGD', 'LAB', 'Rawat Inap', 'Gizi', 'Poli TB', 
-            'VK Bersalin', 'Pos PTM', 'Total Global Sisa Stok', 'Estimasi Nilai Aset (Rp)'
+            'VK Bersalin', 'Pos PTM', 'Total Global Sisa Stok', 'Estimasi Nilai Aset (Rp)', 'Keterangan (Penyebab Selisih)'
           ];
       const rows = stokOpnameData.map(item =>
         isCommercialMode
@@ -651,7 +694,8 @@ export default function LaporanView({
               item.unit,
               String(item.globalSum),
               String(GET_DRUG_PRICE(item.id)),
-              String(item.valueEstimation)
+              String(item.valueEstimation),
+              opnameNotesMap[item.id] || '-'
             ]
           : [
               item.name,
@@ -668,7 +712,8 @@ export default function LaporanView({
               String(item.locations['kamar_bersalin'] || 0),
               String(item.locations['pos_ptm'] || 0),
               String(item.globalSum),
-              String(item.valueEstimation)
+              String(item.valueEstimation),
+              opnameNotesMap[item.id] || '-'
             ]
       );
       downloadCSVForExcel(filename, headers, rows);
@@ -1919,20 +1964,21 @@ export default function LaporanView({
 
             {/* Matrix table */}
             <div className="overflow-x-auto border border-slate-200 rounded-xl" id="opname-table-box">
-              <table className={`w-full text-left border-collapse text-xs ${isCommercialMode ? 'min-w-[760px]' : 'min-w-[1100px]'}`}>
+              <table className={`w-full text-left border-collapse text-xs ${isCommercialMode ? 'min-w-[920px]' : 'min-w-[1260px]'}`}>
                 <thead>
                   {isCommercialMode ? (
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
-                      <th className="p-3 sticky left-0 bg-slate-50 z-10">Sediaan Farmasi / Barang Apotek</th>
+                      <th className="p-3 sticky left-0 bg-slate-50 z-10">Sediaan Farmasi / Barang Apotek (A–Z)</th>
                       <th className="p-3 text-center">Kategori</th>
                       <th className="p-3 text-center">Satuan</th>
                       <th className="p-3 text-center bg-emerald-50/40 text-emerald-900 font-mono">Stok Apotek</th>
                       <th className="p-3 text-right font-mono">Harga Modal / HNA (Rp)</th>
                       <th className="p-3 text-right bg-slate-100 text-slate-800 font-bold uppercase">Estimasi Nilai Aset (Rp)</th>
+                      <th className="p-3 bg-amber-50/50 text-amber-900 min-w-[210px]">Keterangan (Penyebab Selisih)</th>
                     </tr>
                   ) : (
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
-                      <th className="p-3 sticky left-0 bg-slate-50 z-10 w-44">Sediaan Farmasi</th>
+                      <th className="p-3 sticky left-0 bg-slate-50 z-10 w-44">Sediaan Farmasi (A–Z)</th>
                       <th className="p-2 text-center bg-blue-50/40 text-blue-800 font-mono">Gudang</th>
                       <th className="p-2 text-center bg-emerald-50/40 text-emerald-900 font-mono">Apotek</th>
                       <th className="p-2 text-center text-slate-600 font-mono">Pustu</th>
@@ -1944,6 +1990,7 @@ export default function LaporanView({
                       <th className="p-2 text-center text-slate-600 font-mono">VK Bersalin</th>
                       <th className="p-2 text-center text-slate-600 font-mono">Pos PTM</th>
                       <th className="p-3 text-right bg-slate-100 text-slate-800 font-bold uppercase">Total Stok</th>
+                      <th className="p-3 bg-amber-50/50 text-amber-900 min-w-[200px]">Keterangan (Penyebab Selisih)</th>
                     </tr>
                   )}
                 </thead>
@@ -1996,6 +2043,15 @@ export default function LaporanView({
                               <td className="p-3 text-right font-extrabold text-slate-900 bg-slate-100 font-mono">
                                 Rp {item.valueEstimation.toLocaleString('id-ID')}
                               </td>
+                              <td className="p-2.5 bg-amber-50/20">
+                                <input
+                                  type="text"
+                                  value={opnameNotesMap[item.id] ?? ''}
+                                  onChange={(e) => handleUpdateOpnameNote(item.id, e.target.value)}
+                                  placeholder="Catat keterangan selisih..."
+                                  className="w-full px-2.5 py-1 rounded-lg border border-slate-200 focus:border-amber-500 bg-white text-xs text-slate-700 outline-none"
+                                />
+                              </td>
                             </>
                           ) : (
                             <>
@@ -2012,12 +2068,21 @@ export default function LaporanView({
                               <td className="p-3 text-right font-extrabold text-slate-900 bg-slate-100">
                                 {item.globalSum} <span className="text-[9px] font-normal text-slate-600">{item.unit}</span>
                               </td>
+                              <td className="p-2.5 bg-amber-50/20">
+                                <input
+                                  type="text"
+                                  value={opnameNotesMap[item.id] ?? ''}
+                                  onChange={(e) => handleUpdateOpnameNote(item.id, e.target.value)}
+                                  placeholder="Catat keterangan selisih..."
+                                  className="w-full px-2.5 py-1 rounded-lg border border-slate-200 focus:border-amber-500 bg-white text-xs text-slate-700 outline-none"
+                                />
+                              </td>
                             </>
                           )}
                         </tr>
                         {isExpanded && bStock && bStock.batches && bStock.batches.length > 0 && (
                           <tr className="bg-slate-50/70 border-b border-dashed border-slate-200">
-                            <td colSpan={isCommercialMode ? 6 : 12} className="p-3">
+                            <td colSpan={isCommercialMode ? 7 : 13} className="p-3">
                               <div className="bg-white p-3.5 rounded-xl border border-dashed border-emerald-250 shadow-2xs max-w-4xl mx-auto space-y-3">
                                 <div className="flex justify-between items-center pb-2 border-b border-slate-100">
                                   <p className="font-bold text-slate-700 text-[11px] uppercase tracking-wide flex items-center gap-1.5">

@@ -28,21 +28,21 @@ export const INITIAL_UNITS: UnitInfo[] = [
 ];
 
 export const INITIAL_MEDICINES: Medicine[] = [
-  { id: 'med-01', name: 'Paracetamol 500mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Analgetik dan antipiretik lini pertama' },
-  { id: 'med-02', name: 'Amoxicillin 500mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antibiotik lini pertama infeksi bakteri' },
-  { id: 'med-03', name: 'Amlodipine 5mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antihipertensi golongan Calcium Channel Blocker' },
-  { id: 'med-04', name: 'Metformin 500mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antidiabetes oral golongan biguanid' },
-  { id: 'med-05', name: 'Amoxsan 125mg/5ml Sirup', itemKind: 'obat', type: 'paten', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Botol', compoundType: 'non-racikan', description: 'Antibiotik amoxicillin paten untuk anak' },
-  { id: 'med-06', name: 'Diazepam 2mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'psikotropika', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antiansietas, antikonvulsan golongan benzodiazepin' },
-  { id: 'med-07', name: 'Codein 10mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'narkotika', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antitusif dan analgetik narkotik golongan III' },
   { id: 'med-08', name: 'Alprazolam 0.5mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'psikotropika', unit: 'Tablet', compoundType: 'non-racikan', description: 'Pengobatan jangka pendek gangguan cemas' },
-  { id: 'med-09', name: 'Clobazam 10mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'psikotropika', unit: 'Tablet', compoundType: 'non-racikan', description: 'Terapi tambahan pada epilepsi golongan benzodiazepin' },
-  { id: 'med-10', name: 'Ventolin Inhaler 100mcg', itemKind: 'obat', type: 'paten', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Botol', compoundType: 'non-racikan', description: 'Bronkodilator asma akut (Salbutamol paten)' },
+  { id: 'med-03', name: 'Amlodipine 5mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antihipertensi golongan Calcium Channel Blocker' },
+  { id: 'med-02', name: 'Amoxicillin 500mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antibiotik lini pertama infeksi bakteri' },
+  { id: 'med-05', name: 'Amoxsan 125mg/5ml Sirup', itemKind: 'obat', type: 'paten', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Botol', compoundType: 'non-racikan', description: 'Antibiotik amoxicillin paten untuk anak' },
   { id: 'med-11', name: 'Ceftriaxone 1g Injeksi', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Vial', compoundType: 'non-racikan', description: 'Antibiotik cephalosporin generasi ketiga injeksi' },
+  { id: 'med-09', name: 'Clobazam 10mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'psikotropika', unit: 'Tablet', compoundType: 'non-racikan', description: 'Terapi tambahan pada epilepsi golongan benzodiazepin' },
+  { id: 'med-07', name: 'Codein 10mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'narkotika', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antitusif dan analgetik narkotik golongan III' },
+  { id: 'med-06', name: 'Diazepam 2mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'psikotropika', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antiansietas, antikonvulsan golongan benzodiazepin' },
+  { id: 'med-15', name: 'Diazepam 5mg/ml Injeksi', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'psikotropika', unit: 'Ampul', compoundType: 'non-racikan', description: 'Sedatif anti-kejang darurat injeksi ampul' },
   { id: 'med-12', name: 'Fentanyl 0.05mg/ml Injeksi', itemKind: 'obat', type: 'paten', isNarkotikaPsikotropika: true, group: 'narkotika', unit: 'Ampul', compoundType: 'non-racikan', description: 'Analgetik opioid kuat intensif premedikasi anestesi' },
+  { id: 'med-04', name: 'Metformin 500mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Antidiabetes oral golongan biguanid' },
   { id: 'med-13', name: 'Obat Racikan Flu & Batuk', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Puyer', compoundType: 'racikan', description: 'Formulasi racikan Paracetamol + CTM + GG' },
+  { id: 'med-01', name: 'Paracetamol 500mg Tablet', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Tablet', compoundType: 'non-racikan', description: 'Analgetik dan antipiretik lini pertama' },
   { id: 'med-14', name: 'Sanmol 120mg/5ml Syrup', itemKind: 'obat', type: 'paten', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Botol', compoundType: 'non-racikan', description: 'Paracetamol paten rasa manis untuk anak' },
-  { id: 'med-15', name: 'Diazepam 5mg/ml Injeksi', itemKind: 'obat', type: 'generik', isNarkotikaPsikotropika: true, group: 'psikotropika', unit: 'Ampul', compoundType: 'non-racikan', description: 'Sedatif anti-kejang darurat injeksi ampul' }
+  { id: 'med-10', name: 'Ventolin Inhaler 100mcg', itemKind: 'obat', type: 'paten', isNarkotikaPsikotropika: false, group: 'biasa', unit: 'Botol', compoundType: 'non-racikan', description: 'Bronkodilator asma akut (Salbutamol paten)' }
 ];
 
 export const INITIAL_STOCKS: StockStore = {

@@ -4,8 +4,8 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { Medicine, StockStore, Ampra, Prescription, DailyUsage, Receipt, PosTransaction, FacilityMode } from '../types';
-import { AlertTriangle, Package, FileText, ClipboardList, TrendingUp, Calendar, Zap, Bell, CheckCircle, ArrowRightLeft, Truck, Database, Activity, ArrowDownLeft, ShoppingCart, Tag } from 'lucide-react';
+import { Medicine, StockStore, Ampra, Prescription, DailyUsage, Receipt, PosTransaction, FacilityMode, getDrugDefaultPrice } from '../types';
+import { AlertTriangle, Package, FileText, ClipboardList, TrendingUp, Calendar, Zap, Bell, CheckCircle, ArrowRightLeft, Truck, Database, Activity, ArrowDownLeft, ShoppingCart, Tag, CalendarClock, Building2, Wallet } from 'lucide-react';
 
 interface DashboardViewProps {
   medicines: Medicine[];
@@ -47,6 +47,14 @@ export default function DashboardView({
     return (t.getFullYear() - b.getFullYear()) * 12 + (t.getMonth() - b.getMonth());
   };
 
+  // Helper to calculate days difference (dueDate - baseDate)
+  const getDaysDiff = (targetDate: string, baseDate: string) => {
+    const t = new Date(`${targetDate}T00:00:00`);
+    const b = new Date(`${baseDate}T00:00:00`);
+    if (isNaN(t.getTime()) || isNaN(b.getTime())) return 999;
+    return Math.round((t.getTime() - b.getTime()) / (1000 * 60 * 60 * 24));
+  };
+
   // Expiration scanning in primary stock (Stok Apotek in commercial mode, Gudang in Puskesmas mode)
   const expiryAlerts = useMemo(() => {
     const red: { medicine: Medicine; batchNo: string; expDate: string; qty: number; monthsLeft: number }[] = [];
@@ -73,6 +81,82 @@ export default function DashboardView({
 
     return { red, yellow };
   }, [medicines, stocks, systemDate, isCommercial]);
+
+  // Pengingat Faktur PBF yang Akan Jatuh Tempo (unpaid / cicilan invoices)
+  const invoiceDueAlerts = useMemo(() => {
+    const urgent: {
+      receipt: Receipt;
+      pbfName: string;
+      dueDate: string;
+      invoiceAmount: number;
+      daysLeft: number;
+      paymentStatus: 'Belum Lunas' | 'Cicilan';
+    }[] = [];
+    const upcoming: {
+      receipt: Receipt;
+      pbfName: string;
+      dueDate: string;
+      invoiceAmount: number;
+      daysLeft: number;
+      paymentStatus: 'Belum Lunas' | 'Cicilan';
+    }[] = [];
+
+    let totalUnpaidCount = 0;
+    let totalUnpaidAmount = 0;
+
+    receipts.forEach(rcp => {
+      const status = rcp.paymentStatus || 'Belum Lunas';
+      if (status === 'Lunas') return;
+
+      const itemsList = Array.isArray(rcp.items) ? rcp.items : [];
+      const fallbackAmount = itemsList.reduce(
+        (acc, item) => acc + item.quantity * (item.price || getDrugDefaultPrice(item.medicineId)),
+        0
+      );
+      const invoiceAmount = Number(rcp.invoiceTotalAmount || fallbackAmount || 0);
+
+      let effectiveDueDate = rcp.dueDate;
+      if (!effectiveDueDate && rcp.date) {
+        const d = new Date(`${rcp.date}T00:00:00`);
+        if (!isNaN(d.getTime())) {
+          d.setDate(d.getDate() + 30);
+          effectiveDueDate = d.toISOString().split('T')[0];
+        }
+      }
+      effectiveDueDate = effectiveDueDate || systemDate;
+
+      const daysLeft = getDaysDiff(effectiveDueDate, systemDate);
+      const pbfName = rcp.pbfName || rcp.sourceType || 'PBF / Distributor';
+
+      totalUnpaidCount += 1;
+      totalUnpaidAmount += invoiceAmount;
+
+      const entry = {
+        receipt: rcp,
+        pbfName,
+        dueDate: effectiveDueDate,
+        invoiceAmount,
+        daysLeft,
+        paymentStatus: status as 'Belum Lunas' | 'Cicilan',
+      };
+
+      if (daysLeft <= 7) {
+        urgent.push(entry);
+      } else if (daysLeft <= 30) {
+        upcoming.push(entry);
+      }
+    });
+
+    urgent.sort((a, b) => a.daysLeft - b.daysLeft);
+    upcoming.sort((a, b) => a.daysLeft - b.daysLeft);
+
+    return {
+      urgent,
+      upcoming,
+      totalUnpaidCount,
+      totalUnpaidAmount,
+    };
+  }, [receipts, systemDate]);
 
   // Overall statistics
   const metrics = useMemo(() => {
@@ -708,6 +792,159 @@ export default function DashboardView({
                 )}
               </div>
 
+            </div>
+          </div>
+
+          {/* Pengingat Faktur PBF yang Akan Jatuh Tempo */}
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden" id="invoice-due-alerts-container">
+            <div className="p-5 border-b border-slate-100 flex flex-wrap justify-between items-center gap-2 bg-slate-50">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="w-5 h-5 text-rose-600" />
+                <div>
+                  <h3 className="font-semibold text-slate-800 font-display">Pengingat Faktur yang Akan Jatuh Tempo</h3>
+                  <p className="text-[11px] text-slate-500">Pemantauan jatuh tempo pembayaran faktur PBF (Status: Belum Lunas &amp; Cicilan)</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1">
+                  <Wallet className="w-3.5 h-3.5" />
+                  {invoiceDueAlerts.totalUnpaidCount} Faktur (Rp {invoiceDueAlerts.totalUnpaidAmount.toLocaleString('id-ID')})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateChange('receipts')}
+                  className="text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
+                  id="btn-manage-due-invoices"
+                >
+                  Kelola Faktur &rarr;
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-5">
+              {/* Urgent / Overdue / <= 7 Days */}
+              <div className="space-y-3" id="invoice-urgent-alerts-block">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-rose-500 block animate-ping"></span>
+                    <p className="text-sm font-bold text-rose-600">Segera Jatuh Tempo / Lewat Tempo (&le; 7 Hari)</p>
+                  </div>
+                  <span className="text-[11px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md">
+                    {invoiceDueAlerts.urgent.length} Faktur
+                  </span>
+                </div>
+
+                {invoiceDueAlerts.urgent.length === 0 ? (
+                  <div className="p-4 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                    Tidak ada faktur PBF yang jatuh tempo dalam 7 hari ke depan.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                    {invoiceDueAlerts.urgent.map((item) => (
+                      <div
+                        key={item.receipt.id}
+                        onClick={() => onNavigateChange('receipts')}
+                        className="bg-rose-50/70 hover:bg-rose-50 border border-rose-200 p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-3 cursor-pointer transition-colors"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-900 bg-white px-2 py-0.5 rounded border border-rose-200">
+                              <Building2 className="w-3.5 h-3.5 text-rose-600" />
+                              {item.pbfName}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-rose-700">
+                              No. Faktur: {item.receipt.documentNo}
+                            </span>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              item.paymentStatus === 'Cicilan'
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                            }`}>
+                              {item.paymentStatus}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                            <span>Tgl Terima: <strong className="text-slate-800">{item.receipt.date}</strong></span>
+                            <span>Jatuh Tempo: <strong className="text-rose-700">{item.dueDate}</strong></span>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm font-bold text-slate-900 font-mono">
+                            Rp {item.invoiceAmount.toLocaleString('id-ID')}
+                          </p>
+                          <p className="text-[11px] font-bold text-rose-700 mt-0.5">
+                            {item.daysLeft < 0
+                              ? `Lewat ${Math.abs(item.daysLeft)} hari`
+                              : item.daysLeft === 0
+                                ? 'Jatuh Tempo Hari Ini!'
+                                : `${item.daysLeft} hari lagi`}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Upcoming 8 - 30 Days */}
+              <div className="space-y-3" id="invoice-upcoming-alerts-block">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-amber-500 block"></span>
+                    <p className="text-sm font-bold text-amber-600">Akan Jatuh Tempo (8 - 30 Hari ke Depan)</p>
+                  </div>
+                  <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md">
+                    {invoiceDueAlerts.upcoming.length} Faktur
+                  </span>
+                </div>
+
+                {invoiceDueAlerts.upcoming.length === 0 ? (
+                  <div className="p-4 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                    Tidak ada faktur PBF dalam rentang 8 - 30 hari ke depan.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                    {invoiceDueAlerts.upcoming.map((item) => (
+                      <div
+                        key={item.receipt.id}
+                        onClick={() => onNavigateChange('receipts')}
+                        className="bg-amber-50/50 hover:bg-amber-50 border border-amber-200 p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-3 cursor-pointer transition-colors"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-amber-200">
+                              <Building2 className="w-3.5 h-3.5 text-amber-600" />
+                              {item.pbfName}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-slate-700">
+                              No. Faktur: {item.receipt.documentNo}
+                            </span>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              item.paymentStatus === 'Cicilan'
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                            }`}>
+                              {item.paymentStatus}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                            <span>Tgl Terima: <strong className="text-slate-800">{item.receipt.date}</strong></span>
+                            <span>Jatuh Tempo: <strong className="text-amber-800">{item.dueDate}</strong></span>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm font-bold text-slate-900 font-mono">
+                            Rp {item.invoiceAmount.toLocaleString('id-ID')}
+                          </p>
+                          <p className="text-[11px] font-semibold text-amber-700 mt-0.5">
+                            {item.daysLeft} hari lagi
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

@@ -105,18 +105,49 @@ function addDaysToDate(dateStr: string, days: number): string {
   return base.toISOString().slice(0, 10);
 }
 
-function computeItemsTotalCost(items: ReceiptItem[]): number {
+function computeItemNetCost(cost: number, discountPct?: number, discountAmount?: number): number {
+  if (cost <= 0) return 0;
+  const pct = Math.max(0, Math.min(100, Number(discountPct || 0)));
+  if (pct > 0) {
+    return Math.max(0, Math.round(cost * (1 - pct / 100)));
+  }
+  const discAmt = Math.max(0, Number(discountAmount || 0));
+  return Math.max(0, Math.round(cost - discAmt));
+}
+
+function computeItemsTotalGrossCost(items: ReceiptItem[]): number {
   return (items || []).reduce(
-    (sum, it) => sum + Number(it.quantity || 0) * Number(it.price ?? getDrugDefaultPrice(it.medicineId)),
+    (sum, it) => sum + Number(it.quantity || 0) * Number(it.price ?? 0),
     0
   );
+}
+
+function computeItemsTotalDiscount(items: ReceiptItem[]): number {
+  return (items || []).reduce((sum, it) => {
+    const qtyVal = Number(it.quantity || 0);
+    const unitGross = Number(it.price ?? 0);
+    const pct = Math.max(0, Math.min(100, Number(it.discountPct || 0)));
+    if (pct > 0) {
+      return sum + Math.round(qtyVal * unitGross * (pct / 100));
+    }
+    if (it.discountAmount && it.discountAmount > 0) {
+      return sum + Math.round(it.discountAmount);
+    }
+    return sum;
+  }, 0);
+}
+
+function computeItemsTotalCost(items: ReceiptItem[]): number {
+  const gross = computeItemsTotalGrossCost(items);
+  const disc = computeItemsTotalDiscount(items);
+  return Math.max(0, gross - disc);
 }
 
 function getSuggestedMarginProfile(med?: Medicine, costPrice?: number): { profile: MarginProfileType; pct: number } {
   if (!med) return { profile: 'fast_moving', pct: 20 };
   if (med.itemKind === 'bmhp') return { profile: 'alkes_bmhp', pct: 25 };
-  const cost = costPrice || getDrugDefaultPrice(med.id);
-  if (med.type === 'generik' && cost <= 2500) {
+  const cost = costPrice || 0;
+  if (med.type === 'generik' && cost > 0 && cost <= 2500) {
     return { profile: 'generik', pct: 35 };
   }
   if (med.type === 'paten' || cost >= 25000) {
@@ -213,6 +244,8 @@ export default function PenerimaanGudangView({
   const [items, setItems] = useState<ReceiptItem[]>([]);
 
   // Auto-sync invoice total from items unless manually overridden
+  const computedItemsGrossSubtotal = useMemo(() => computeItemsTotalGrossCost(items), [items]);
+  const computedItemsDiscountTotal = useMemo(() => computeItemsTotalDiscount(items), [items]);
   const computedItemsSubtotal = useMemo(() => computeItemsTotalCost(items), [items]);
   useEffect(() => {
     if (!isInvoiceTotalCustom) {
@@ -223,10 +256,12 @@ export default function PenerimaanGudangView({
   // Item row form state
   const [selectedMedId, setSelectedMedId] = useState('');
   const [mSearchTerm, setMSearchTerm] = useState('');
+  const [isMedDropdownOpen, setIsMedDropdownOpen] = useState(false);
   const [qty, setQty] = useState<number>(0);
   const [batchNo, setBatchNo] = useState('');
   const [expDate, setExpDate] = useState('');
   const [priceInput, setPriceInput] = useState<number>(0);
+  const [discountPctInput, setDiscountPctInput] = useState<number>(0);
   const [marginProfileInput, setMarginProfileInput] = useState<MarginProfileType>('fast_moving');
   const [marginPctInput, setMarginPctInput] = useState<number>(25);
   const [sellPriceInput, setSellPriceInput] = useState<number>(0);
@@ -250,10 +285,12 @@ export default function PenerimaanGudangView({
   // Selected item addition inside Edit Modal
   const [editSelectedMedId, setEditSelectedMedId] = useState('');
   const [editMSearchTerm, setEditMSearchTerm] = useState('');
+  const [isEditMedDropdownOpen, setIsEditMedDropdownOpen] = useState(false);
   const [editQty, setEditQty] = useState<number>(0);
   const [editBatchNo, setEditBatchNo] = useState('');
   const [editExpDate, setEditExpDate] = useState('');
   const [editPrice, setEditPrice] = useState<number>(0);
+  const [editDiscountPct, setEditDiscountPct] = useState<number>(0);
   const [editMarginProfile, setEditMarginProfile] = useState<MarginProfileType>('fast_moving');
   const [editMarginPct, setEditMarginPct] = useState<number>(25);
   const [editSellPrice, setEditSellPrice] = useState<number>(0);
@@ -311,8 +348,7 @@ export default function PenerimaanGudangView({
           medicines.find((m) => m.id === spIt.medicineId) ||
           medicines.find((m) => m.name.toLowerCase() === spIt.medicineName.toLowerCase());
         if (!med) return null;
-        const cost = getDrugDefaultPrice(med.id);
-        const sug = getSuggestedMarginProfile(med, cost);
+        const sug = getSuggestedMarginProfile(med, 0);
         return {
           medicineId: med.id,
           quantity: spIt.qty,
@@ -320,10 +356,12 @@ export default function PenerimaanGudangView({
           expDate: defaultExp,
           source: 'PBF',
           condition: 'Baik' as const,
-          price: cost,
+          price: 0,
+          discountPct: 0,
+          discountAmount: 0,
           marginProfile: sug.profile,
           marginPct: sug.pct,
-          sellPrice: computeSellPriceFromMargin(cost, sug.pct)
+          sellPrice: 0
         };
       })
       .filter(Boolean) as ReceiptItem[];
@@ -334,7 +372,7 @@ export default function PenerimaanGudangView({
     }
     showNotice(
       'info',
-      `Surat Pesanan ${sp.spNo} (${sp.pbfName}) berhasil ditarik ke Form Penerimaan Faktur. Silakan sesuaikan No. Faktur, Batch, dan Harga Faktur.`
+      `Surat Pesanan ${sp.spNo} (${sp.pbfName}) berhasil ditarik ke Form Penerimaan Faktur. Silakan isi No. Faktur, Batch, Harga Modal (HNA), dan Diskon sesuai faktur.`
     );
   };
 
@@ -344,12 +382,19 @@ export default function PenerimaanGudangView({
       return;
     }
 
+    if (editPrice <= 0) {
+      showNotice('warning', 'Peringatan: Mohon isi Harga Modal / HNA Satuan (Rp) sesuai faktur terlebih dahulu!');
+      return;
+    }
+
     if (isBelowSixMonthsShelfLife(editExpDate)) {
       showNotice('error', 'Penerimaan ditolak: masa kedaluwarsa item kurang dari 6 bulan dari tanggal penerimaan. Persediaan tidak dapat dimasukkan.');
       return;
     }
 
-    const priceToSet = editPrice > 0 ? editPrice : getDrugDefaultPrice(editSelectedMedId);
+    const priceToSet = editPrice;
+    const discPctToSet = Math.max(0, Math.min(100, Number(editDiscountPct || 0)));
+    const discAmtToSet = Math.round(editQty * priceToSet * (discPctToSet / 100));
     const sellToSet = editSellPrice > 0 ? Math.round(editSellPrice) : computeSellPriceFromMargin(priceToSet, Number.isFinite(editMarginPct) ? editMarginPct : 25);
     const marginToSet = priceToSet > 0 && sellToSet > 0
       ? computeMarginFromSellPrice(priceToSet, sellToSet)
@@ -363,6 +408,8 @@ export default function PenerimaanGudangView({
       source: 'PBF',
       condition: 'Baik',
       price: priceToSet,
+      discountPct: discPctToSet,
+      discountAmount: discAmtToSet,
       marginProfile: editMarginProfile,
       marginPct: marginToSet,
       sellPrice: sellToSet
@@ -375,10 +422,12 @@ export default function PenerimaanGudangView({
     // Clear item fields
     setEditSelectedMedId('');
     setEditMSearchTerm('');
+    setIsEditMedDropdownOpen(false);
     setEditQty(0);
     setEditBatchNo('');
     setEditExpDate('');
     setEditPrice(0);
+    setEditDiscountPct(0);
     setEditSellPrice(0);
   };
 
@@ -408,6 +457,7 @@ export default function PenerimaanGudangView({
       documentType: editDocumentType,
       documentNo: editDocumentNo,
       pbfName: editPbfName.trim() || COMMON_PBF_LIST[0].name,
+      discountTotalAmount: computeItemsTotalDiscount(editItems),
       invoiceTotalAmount:
         editInvoiceTotalAmount > 0 ? editInvoiceTotalAmount : computeItemsTotalCost(editItems),
       dueDate: editDueDate || addDaysToDate(editDate, 30),
@@ -422,31 +472,63 @@ export default function PenerimaanGudangView({
     setEditingReceipt(null);
   };
 
-  const filteredMedicines = medicines.filter(m => 
-    String(m?.name || '').toLowerCase().includes(mSearchTerm.toLowerCase()) || 
-    String(m?.type || '').toLowerCase().includes(mSearchTerm.toLowerCase()) || 
-    String(m?.group || '').toLowerCase().includes(mSearchTerm.toLowerCase())
-  );
+  const sortedMedicines = useMemo(() => {
+    return [...medicines].sort((a, b) =>
+      String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' })
+    );
+  }, [medicines]);
+
+  const filteredMedicines = useMemo(() => {
+    const q = mSearchTerm.trim().toLowerCase();
+    if (!q) return sortedMedicines;
+    return sortedMedicines.filter(
+      (m) =>
+        String(m?.name || '').toLowerCase().includes(q) ||
+        String(m?.id || '').toLowerCase().includes(q) ||
+        String(m?.type || '').toLowerCase().includes(q) ||
+        String(m?.group || '').toLowerCase().includes(q)
+    );
+  }, [sortedMedicines, mSearchTerm]);
+
+  const filteredEditMedicines = useMemo(() => {
+    const q = editMSearchTerm.trim().toLowerCase();
+    if (!q) return sortedMedicines;
+    return sortedMedicines.filter(
+      (m) =>
+        String(m?.name || '').toLowerCase().includes(q) ||
+        String(m?.id || '').toLowerCase().includes(q)
+    );
+  }, [sortedMedicines, editMSearchTerm]);
 
   const handleSelectMedicineForInput = (mId: string) => {
     setSelectedMedId(mId);
+    setIsMedDropdownOpen(false);
     if (!mId) {
       setPriceInput(0);
+      setDiscountPctInput(0);
       setSellPriceInput(0);
       return;
     }
-    const medObj = medicines.find(x => x.id === mId);
-    const defaultCost = getDrugDefaultPrice(mId);
-    setPriceInput(defaultCost);
-    const suggested = getSuggestedMarginProfile(medObj, defaultCost);
+    const medObj = medicines.find((x) => x.id === mId);
+    if (medObj) {
+      setMSearchTerm(`${medObj.name} (${medObj.unit})`);
+    }
+    // Biarkan kolom Harga Modal (HNA) dan Harga Jual TETAP KOSONG (0) agar petugas selalu menginput sesuai faktur terbaru
+    setPriceInput(0);
+    setDiscountPctInput(0);
+    setSellPriceInput(0);
+    const suggested = getSuggestedMarginProfile(medObj, 0);
     setMarginProfileInput(suggested.profile);
     setMarginPctInput(suggested.pct);
-    setSellPriceInput(computeSellPriceFromMargin(defaultCost, suggested.pct));
   };
 
   const handleCostChange = (newCost: number) => {
     setPriceInput(newCost);
-    if (pricingDriver === 'sell_price' && sellPriceInput > 0 && newCost > 0) {
+    if (newCost <= 0) {
+      setSellPriceInput(0);
+      return;
+    }
+    if (pricingDriver === 'sell_price' && sellPriceInput > 0) {
       // Jika pengguna menetapkan Harga Jual sendiri, maka Margin otomatis mengikuti saat HNA berubah
       setMarginPctInput(computeMarginFromSellPrice(newCost, sellPriceInput));
     } else {
@@ -456,12 +538,13 @@ export default function PenerimaanGudangView({
 
   const handleProfileChange = (profile: MarginProfileType) => {
     setMarginProfileInput(profile);
-    const preset = MARGIN_PROFILE_PRESETS.find(p => p.id === profile);
+    const preset = MARGIN_PROFILE_PRESETS.find((p) => p.id === profile);
     if (preset && profile !== 'custom') {
       setPricingDriver('margin_pct');
       setMarginPctInput(preset.defaultPct);
-      const baseCost = priceInput || (selectedMedId ? getDrugDefaultPrice(selectedMedId) : 0);
-      setSellPriceInput(computeSellPriceFromMargin(baseCost, preset.defaultPct));
+      if (priceInput > 0) {
+        setSellPriceInput(computeSellPriceFromMargin(priceInput, preset.defaultPct));
+      }
     } else if (profile === 'custom') {
       setPricingDriver('sell_price');
     }
@@ -470,23 +553,22 @@ export default function PenerimaanGudangView({
   const handleMarginPctChange = (pct: number) => {
     setPricingDriver('margin_pct');
     setMarginPctInput(pct);
-    const baseCost = priceInput || (selectedMedId ? getDrugDefaultPrice(selectedMedId) : 0);
-    setSellPriceInput(computeSellPriceFromMargin(baseCost, pct));
+    if (priceInput > 0) {
+      setSellPriceInput(computeSellPriceFromMargin(priceInput, pct));
+    }
   };
 
   const handleSellPriceChange = (sell: number) => {
     setPricingDriver('sell_price');
     setSellPriceInput(sell);
     setMarginProfileInput('custom');
-    const baseCost = priceInput || (selectedMedId ? getDrugDefaultPrice(selectedMedId) : 0);
-    if (baseCost > 0 && sell > 0) {
-      setMarginPctInput(computeMarginFromSellPrice(baseCost, sell));
+    if (priceInput > 0 && sell > 0) {
+      setMarginPctInput(computeMarginFromSellPrice(priceInput, sell));
     }
   };
 
   const handleRoundSellPriceInput = (step: 100 | 500 | 1000) => {
-    const baseCost = priceInput || (selectedMedId ? getDrugDefaultPrice(selectedMedId) : 0);
-    const currentSell = sellPriceInput > 0 ? sellPriceInput : computeSellPriceFromMargin(baseCost, marginPctInput);
+    const currentSell = sellPriceInput > 0 ? sellPriceInput : (priceInput > 0 ? computeSellPriceFromMargin(priceInput, marginPctInput) : 0);
     if (currentSell <= 0) return;
     const rounded = roundPriceToNearest(currentSell, step);
     handleSellPriceChange(rounded);
@@ -494,7 +576,12 @@ export default function PenerimaanGudangView({
 
   const handleAddItemRow = () => {
     if (!selectedMedId || qty <= 0 || !batchNo || !expDate) {
-      showNotice('error', 'Gagal menambahkan obat: Mohon lengkapi jenis obat, jumlah, nomor batch, dan tanggal kadaluarsa!');
+      showNotice('error', 'Gagal menambahkan obat: Mohon pilih obat dari daftar yang muncul, lalu isi jumlah masuk, nomor batch, dan tanggal kadaluarsa!');
+      return;
+    }
+
+    if (priceInput <= 0) {
+      showNotice('warning', 'Mohon isi Harga Modal / HNA Satuan (Rp) sesuai faktur terlebih dahulu sebelum menambahkan item!');
       return;
     }
 
@@ -503,7 +590,9 @@ export default function PenerimaanGudangView({
       return;
     }
 
-    const finalCost = priceInput || getDrugDefaultPrice(selectedMedId);
+    const finalCost = priceInput;
+    const finalDiscountPct = Math.max(0, Math.min(100, Number(discountPctInput || 0)));
+    const finalDiscountAmount = Math.round(qty * finalCost * (finalDiscountPct / 100));
     const rawMarginPct = Number.isFinite(marginPctInput) ? marginPctInput : 25;
     const finalSellPrice = sellPriceInput > 0 ? Math.round(sellPriceInput) : computeSellPriceFromMargin(finalCost, rawMarginPct);
     const finalMarginPct = finalCost > 0 && finalSellPrice > 0
@@ -518,6 +607,8 @@ export default function PenerimaanGudangView({
       source: 'PBF',
       condition: 'Baik',
       price: finalCost,
+      discountPct: finalDiscountPct,
+      discountAmount: finalDiscountAmount,
       marginProfile: marginProfileInput,
       marginPct: finalMarginPct,
       sellPrice: finalSellPrice
@@ -527,10 +618,12 @@ export default function PenerimaanGudangView({
     // Reset item form
     setSelectedMedId('');
     setMSearchTerm('');
+    setIsMedDropdownOpen(false);
     setQty(0);
     setBatchNo('');
     setExpDate('');
     setPriceInput(0);
+    setDiscountPctInput(0);
     setSellPriceInput(0);
   };
 
@@ -538,10 +631,19 @@ export default function PenerimaanGudangView({
     setItems(items.filter((_, idx) => idx !== index));
   };
 
-  const updateStagedItemPricing = (idx: number, field: 'price' | 'marginPct' | 'sellPrice' | 'marginProfile', value: any) => {
+  const updateStagedItemPricing = (idx: number, field: 'price' | 'discountPct' | 'marginPct' | 'sellPrice' | 'marginProfile', value: any) => {
     setItems(prev => prev.map((it, i) => {
       if (i !== idx) return it;
-      const currentCost = Number(it.price ?? getDrugDefaultPrice(it.medicineId));
+      const currentCost = Number(it.price ?? 0);
+      if (field === 'discountPct') {
+        const nextDiscPct = Math.max(0, Math.min(100, parseFlexibleNumber(value)));
+        const nextDiscAmt = Math.round(Number(it.quantity || 0) * currentCost * (nextDiscPct / 100));
+        return {
+          ...it,
+          discountPct: nextDiscPct,
+          discountAmount: nextDiscAmt
+        };
+      }
       if (field === 'marginProfile') {
         const preset = MARGIN_PROFILE_PRESETS.find(p => p.id === value);
         if (value === 'custom') {
@@ -555,17 +657,20 @@ export default function PenerimaanGudangView({
           ...it,
           marginProfile: value,
           marginPct: pct,
-          sellPrice: computeSellPriceFromMargin(currentCost, pct)
+          sellPrice: currentCost > 0 ? computeSellPriceFromMargin(currentCost, pct) : (it.sellPrice || 0)
         };
       }
       if (field === 'price') {
         const nextCost = Math.max(0, Math.round(parseFlexibleNumber(value)));
         const existingSell = Number(it.sellPrice || 0);
+        const curDiscPct = Math.max(0, Math.min(100, Number(it.discountPct || 0)));
+        const nextDiscAmt = Math.round(Number(it.quantity || 0) * nextCost * (curDiscPct / 100));
         // Jika kategori Kustom dan harga jual sudah ditetapkan pengguna, pertahankan harga jual & sesuaikan margin
         if ((it.marginProfile === 'custom' || pricingDriver === 'sell_price') && existingSell > 0 && nextCost > 0) {
           return {
             ...it,
             price: nextCost,
+            discountAmount: nextDiscAmt,
             marginPct: computeMarginFromSellPrice(nextCost, existingSell)
           };
         }
@@ -573,7 +678,8 @@ export default function PenerimaanGudangView({
         return {
           ...it,
           price: nextCost,
-          sellPrice: computeSellPriceFromMargin(nextCost, pct)
+          discountAmount: nextDiscAmt,
+          sellPrice: nextCost > 0 ? computeSellPriceFromMargin(nextCost, pct) : 0
         };
       }
       if (field === 'marginPct') {
@@ -581,7 +687,7 @@ export default function PenerimaanGudangView({
         return {
           ...it,
           marginPct: nextPct,
-          sellPrice: computeSellPriceFromMargin(currentCost, nextPct)
+          sellPrice: currentCost > 0 ? computeSellPriceFromMargin(currentCost, nextPct) : (it.sellPrice || 0)
         };
       }
       if (field === 'sellPrice') {
@@ -612,6 +718,11 @@ export default function PenerimaanGudangView({
       return;
     }
 
+    if (items.some(item => Number(item.price || 0) <= 0)) {
+      showNotice('warning', 'Terdapat item pada daftar penerimaan yang Harga Modal / HNA-nya masih kosong (Rp 0). Mohon isi HNA terlebih dahulu.');
+      return;
+    }
+
     if (items.some(item => isBelowSixMonthsShelfLife(item.expDate))) {
       showNotice('error', 'Penerimaan ditolak: terdapat persediaan dengan masa kedaluwarsa kurang dari 6 bulan. Periksa kembali seluruh item.');
       return;
@@ -619,6 +730,7 @@ export default function PenerimaanGudangView({
 
     const finalInvoiceTotal =
       invoiceTotalAmountInput > 0 ? Math.round(invoiceTotalAmountInput) : computeItemsTotalCost(items);
+    const finalDiscountTotal = computeItemsTotalDiscount(items);
     const finalDueDate = dueDate || addDaysToDate(systemDate, 30);
 
     const newReceipt: Receipt = {
@@ -628,6 +740,7 @@ export default function PenerimaanGudangView({
       documentType: documentType,
       documentNo: documentNo,
       pbfName: pbfName.trim(),
+      discountTotalAmount: finalDiscountTotal,
       invoiceTotalAmount: finalInvoiceTotal,
       dueDate: finalDueDate,
       paymentStatus: paymentStatus,
@@ -1012,30 +1125,86 @@ export default function PenerimaanGudangView({
                   </div>
                   
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
-                    <div className="sm:col-span-2 lg:col-span-2 text-left">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Cari & Pilih Obat / BMHP</label>
-                      <div className="space-y-1">
+                    <div className="sm:col-span-2 lg:col-span-2 text-left relative">
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">
+                        Cari & Pilih Obat / BMHP (Urut Abjad A–Z)
+                      </label>
+                      <div className="relative">
                         <input
                           type="text"
-                          placeholder="Ketik nama obat..."
+                          placeholder="Ketik nama obat (langsung muncul pilihan)..."
                           value={mSearchTerm}
-                          onChange={(e) => setMSearchTerm(e.target.value)}
-                          className="w-full border border-slate-200 bg-white outline-none focus:ring-2 focus:ring-emerald-500 rounded px-2.5 py-1 text-xs text-slate-700 placeholder-slate-400"
+                          onFocus={() => setIsMedDropdownOpen(true)}
+                          onBlur={() => {
+                            setTimeout(() => setIsMedDropdownOpen(false), 180);
+                          }}
+                          onChange={(e) => {
+                            setMSearchTerm(e.target.value);
+                            setSelectedMedId('');
+                            setIsMedDropdownOpen(true);
+                          }}
+                          className={`w-full border bg-white outline-none focus:ring-2 focus:ring-emerald-500 rounded-lg px-3 py-1.5 pr-8 text-xs font-medium ${
+                            selectedMedId
+                              ? 'border-emerald-500 text-emerald-950 bg-emerald-50/40 font-bold'
+                              : 'border-slate-200 text-slate-700 placeholder-slate-400'
+                          }`}
                           id="medicine-search-input"
+                          autoComplete="off"
                         />
-                        <select
-                          value={selectedMedId}
-                          onChange={(e) => handleSelectMedicineForInput(e.target.value)}
-                          className="w-full border border-slate-200 bg-white outline-none focus:ring-2 focus:ring-emerald-500 rounded px-2.5 py-1.5 text-xs text-slate-700 font-medium"
-                          id="medicine-item-select"
-                        >
-                          <option value="">-- {filteredMedicines.length === 0 ? "Tidak ada sediaan cocok" : `Pilih Sediaan (${filteredMedicines.length} ditemukan)`} --</option>
-                          {filteredMedicines.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name} ({m.unit}) • {m.type === 'paten' ? 'Bermerk/Paten' : 'Generik'}
-                            </option>
-                          ))}
-                        </select>
+                        {(mSearchTerm || selectedMedId) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMSearchTerm('');
+                              setSelectedMedId('');
+                              setPriceInput(0);
+                              setDiscountPctInput(0);
+                              setSellPriceInput(0);
+                              setIsMedDropdownOpen(true);
+                            }}
+                            className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600 p-0.5"
+                            title="Bersihkan pilihan obat"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        {isMedDropdownOpen && (
+                          <div
+                            className="absolute z-30 left-0 right-0 mt-1 max-h-56 overflow-y-auto rounded-xl border border-emerald-200 bg-white shadow-lg divide-y divide-slate-100"
+                            id="medicine-autocomplete-list"
+                          >
+                            {filteredMedicines.length === 0 ? (
+                              <div className="px-3 py-2.5 text-xs text-slate-400 italic">
+                                Tidak ada obat/BMHP yang cocok dengan &ldquo;{mSearchTerm}&rdquo;
+                              </div>
+                            ) : (
+                              filteredMedicines.map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    handleSelectMedicineForInput(m.id);
+                                  }}
+                                  className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 transition hover:bg-emerald-50 ${
+                                    selectedMedId === m.id ? 'bg-emerald-100/80 font-bold text-emerald-950' : 'text-slate-700'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-semibold block truncate">{m.name}</span>
+                                    <span className="text-[10px] text-slate-400 font-mono">
+                                      {m.id} • {m.type === 'paten' ? 'Bermerk/Paten' : 'Generik'}
+                                    </span>
+                                  </div>
+                                  <span className="shrink-0 px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
+                                    {m.unit}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1076,13 +1245,13 @@ export default function PenerimaanGudangView({
                     </div>
                   </div>
 
-                  {/* Per-Item Pricing & Margin Configuration Box */}
+                  {/* Per-Item Pricing, Discount & Margin Configuration Box */}
                   <div className="bg-white p-3.5 rounded-xl border border-emerald-200/80 shadow-2xs space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
                           <Percent className="w-3.5 h-3.5 text-emerald-600" />
-                          Penetapan Harga Jual & Margin Per Item:
+                          Penetapan Harga Modal, Diskon Faktur & Margin Per Item:
                         </span>
                         <div className="inline-flex rounded-lg border border-emerald-200 bg-emerald-50/60 p-0.5 text-[10px] font-bold">
                           <button
@@ -1131,10 +1300,10 @@ export default function PenerimaanGudangView({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-start">
                       <div>
                         <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">
-                          1. Harga Modal / HNA Satuan (Rp)
+                          1. Harga Modal / HNA Satuan (Rp) <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="number"
@@ -1143,17 +1312,46 @@ export default function PenerimaanGudangView({
                           value={priceInput === 0 ? '' : priceInput}
                           onChange={(e) => handleCostChange(Math.max(0, Math.round(parseFlexibleNumber(e.target.value))))}
                           className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs bg-slate-50 focus:bg-white text-slate-800 font-mono font-bold tabular-nums"
-                          placeholder="Contoh: 13400"
+                          placeholder="Wajib diisi sesuai faktur (mis: 13400)"
                           id="medicine-price-input"
                         />
                         <span className="block text-[10px] text-slate-400 mt-1">
-                          Harga beli satuan dari faktur PBF
+                          Kosongkan dulu sampai diisi sesuai faktur PBF
+                        </span>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-800 mb-1 uppercase">
+                          2. Diskon Faktur Item (%)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            max="100"
+                            value={discountPctInput === 0 ? '' : discountPctInput}
+                            onChange={(e) =>
+                              setDiscountPctInput(
+                                Math.max(0, Math.min(100, parseFlexibleNumber(e.target.value)))
+                              )
+                            }
+                            className="w-full border border-amber-300 rounded-lg px-3 py-1.5 pr-8 text-xs bg-amber-50/40 focus:bg-white text-amber-900 font-mono font-bold tabular-nums"
+                            placeholder="0 (mis: 5 atau 10)"
+                            id="medicine-discount-input"
+                          />
+                          <span className="absolute right-2.5 top-1.5 text-xs font-bold text-amber-700">%</span>
+                        </div>
+                        <span className="block text-[10px] text-slate-400 mt-1">
+                          {priceInput > 0 && discountPctInput > 0
+                            ? `HNA Netto: Rp ${computeItemNetCost(priceInput, discountPctInput).toLocaleString('id-ID')}/satuan`
+                            : 'Opsional (potongan diskon dari PBF)'}
                         </span>
                       </div>
 
                       <div>
                         <label className="block text-[10px] font-bold text-emerald-800 mb-1 uppercase">
-                          2. Harga Jual Satuan (Rp) — Bisa Diketik Bebas
+                          3. Harga Jual Satuan (Rp) — Bisa Diketik Bebas
                         </label>
                         <input
                           type="number"
@@ -1196,7 +1394,7 @@ export default function PenerimaanGudangView({
 
                       <div>
                         <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">
-                          3. Margin Keuntungan (%) — Otomatis Mengikuti
+                          4. Margin Keuntungan (%) — Otomatis Mengikuti
                         </label>
                         <div className="relative">
                           <input
@@ -1222,14 +1420,14 @@ export default function PenerimaanGudangView({
                         <span>
                           Estimasi Laba Kotor per Satuan:{' '}
                           <b className="text-emerald-700 font-mono">
-                            +Rp {Math.max(0, (sellPriceInput || computeSellPriceFromMargin(priceInput, marginPctInput)) - priceInput).toLocaleString('id-ID')}
+                            +Rp {Math.max(0, (sellPriceInput || computeSellPriceFromMargin(priceInput, marginPctInput)) - computeItemNetCost(priceInput, discountPctInput)).toLocaleString('id-ID')}
                           </b>
                         </span>
                         {qty > 0 && (
                           <span>
-                            Total Nilai Masuk ({qty} item):{' '}
+                            Subtotal Faktur ({qty} item{discountPctInput > 0 ? `, Diskon ${discountPctInput}%` : ''}):{' '}
                             <b className="text-slate-800 font-mono">
-                              Rp {(priceInput * qty).toLocaleString('id-ID')}
+                              Rp {(computeItemNetCost(priceInput, discountPctInput) * qty).toLocaleString('id-ID')}
                             </b>{' '}
                             &rarr; Potensi Nilai Jual:{' '}
                             <b className="text-emerald-800 font-mono">
@@ -1252,16 +1450,18 @@ export default function PenerimaanGudangView({
                     </button>
                   </div>
 
-                  {/* Added table preview with inline editable margin & sellPrice per row */}
+                  {/* Added table preview with inline editable discount, margin & sellPrice per row */}
                   {items.length > 0 && (
                     <div className="border border-slate-200 rounded-xl bg-white overflow-x-auto" id="added-items-preview">
-                      <table className="w-full text-left border-collapse min-w-[780px]">
+                      <table className="w-full text-left border-collapse min-w-[920px]">
                         <thead>
                           <tr className="bg-slate-50 border-b border-slate-100 text-[10px] uppercase font-bold text-slate-500">
                             <th className="p-3">Obat / BMHP</th>
                             <th className="p-3">Qty & Batch</th>
                             <th className="p-3">Kategori Margin</th>
                             <th className="p-3 text-right">HNA / Modal (Rp)</th>
+                            <th className="p-3 text-right bg-amber-50/60 text-amber-900">Diskon (%)</th>
+                            <th className="p-3 text-right">Subtotal Netto</th>
                             <th className="p-3 text-right">Margin (%)</th>
                             <th className="p-3 text-right">Harga Jual (Rp)</th>
                             <th className="p-3 text-center">Aksi</th>
@@ -1270,9 +1470,13 @@ export default function PenerimaanGudangView({
                         <tbody className="divide-y divide-slate-100 text-xs">
                           {items.map((item, idx) => {
                             const med = medicines.find(m => m.id === item.medicineId);
-                            const cost = item.price !== undefined ? item.price : getDrugDefaultPrice(item.medicineId);
+                            const cost = item.price !== undefined ? item.price : 0;
+                            const discPct = item.discountPct ?? 0;
                             const pct = item.marginPct ?? 25;
-                            const sell = item.sellPrice !== undefined ? item.sellPrice : computeSellPriceFromMargin(cost, pct);
+                            const sell = item.sellPrice !== undefined ? item.sellPrice : (cost > 0 ? computeSellPriceFromMargin(cost, pct) : 0);
+                            const rowGross = Number(item.quantity || 0) * cost;
+                            const rowDiscAmt = Math.round(rowGross * (discPct / 100));
+                            const rowNet = Math.max(0, rowGross - rowDiscAmt);
                             return (
                               <tr key={idx} className="hover:bg-slate-50">
                                 <td className="p-3">
@@ -1301,10 +1505,36 @@ export default function PenerimaanGudangView({
                                     type="number"
                                     step="any"
                                     min="0"
+                                    placeholder="Isi HNA"
                                     value={cost === 0 ? '' : cost}
                                     onChange={(e) => updateStagedItemPricing(idx, 'price', e.target.value)}
-                                    className="w-24 border border-slate-200 rounded-lg px-2 py-1 text-right font-mono font-semibold text-slate-700"
+                                    className={`w-24 border rounded-lg px-2 py-1 text-right font-mono font-semibold ${
+                                      cost <= 0 ? 'border-amber-400 bg-amber-50/60 text-amber-900' : 'border-slate-200 text-slate-700'
+                                    }`}
                                   />
+                                </td>
+                                <td className="p-3 text-right bg-amber-50/20">
+                                  <div className="inline-flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0"
+                                      max="100"
+                                      placeholder="0"
+                                      value={discPct === 0 ? '' : discPct}
+                                      onChange={(e) => updateStagedItemPricing(idx, 'discountPct', e.target.value)}
+                                      className="w-16 border border-amber-300 rounded-lg px-2 py-1 text-right font-mono font-bold text-amber-800 bg-white"
+                                    />
+                                    <span className="text-[11px] font-bold text-amber-700">%</span>
+                                  </div>
+                                  {rowDiscAmt > 0 && (
+                                    <div className="text-[10px] font-mono text-amber-700 mt-0.5">
+                                      -Rp {rowDiscAmt.toLocaleString('id-ID')}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="p-3 text-right font-mono font-bold text-slate-800">
+                                  Rp {rowNet.toLocaleString('id-ID')}
                                 </td>
                                 <td className="p-3 text-right">
                                   <div className="inline-flex items-center gap-1">
@@ -1363,6 +1593,22 @@ export default function PenerimaanGudangView({
                             );
                           })}
                         </tbody>
+                        {computedItemsDiscountTotal > 0 && (
+                          <tfoot>
+                            <tr className="bg-amber-50/60 border-t border-amber-100 text-[11px] font-bold text-slate-700">
+                              <td colSpan={4} className="p-2.5 text-right">
+                                Total Bruto: Rp {computedItemsGrossSubtotal.toLocaleString('id-ID')}
+                              </td>
+                              <td className="p-2.5 text-right text-amber-800 font-mono">
+                                Diskon: -Rp {computedItemsDiscountTotal.toLocaleString('id-ID')}
+                              </td>
+                              <td className="p-2.5 text-right text-emerald-900 font-mono">
+                                Netto: Rp {computedItemsSubtotal.toLocaleString('id-ID')}
+                              </td>
+                              <td colSpan={3} />
+                            </tr>
+                          </tfoot>
+                        )}
                       </table>
                     </div>
                   )}
@@ -1396,7 +1642,7 @@ export default function PenerimaanGudangView({
                   Riwayat Dokumen Penerimaan Faktur PBF & Penetapan Harga Jual Obat
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Dilengkapi informasi Nama PBF, Jumlah Harga Faktur, Tanggal Jatuh Tempo Pembayaran, dan Status Pembayaran.
+                  Dilengkapi informasi Nama PBF, Diskon Faktur, Jumlah Harga Faktur, Tanggal Jatuh Tempo Pembayaran, dan Status Pembayaran.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -1420,6 +1666,10 @@ export default function PenerimaanGudangView({
                   {receipts.map((rcp) => {
                     const totalItems = (Array.isArray(rcp.items) ? rcp.items : []).reduce((sum, i) => sum + i.quantity, 0);
                     const displayPbf = rcp.pbfName || (rcp.sourceType === 'Instalasi Farmasi Kota' ? 'IFK Kota Parepare' : COMMON_PBF_LIST[0].name);
+                    const displayDiscountTotal =
+                      rcp.discountTotalAmount != null
+                        ? rcp.discountTotalAmount
+                        : computeItemsTotalDiscount(rcp.items || []);
                     const displayInvoiceAmount =
                       rcp.invoiceTotalAmount != null && rcp.invoiceTotalAmount > 0
                         ? rcp.invoiceTotalAmount
@@ -1459,6 +1709,9 @@ export default function PenerimaanGudangView({
                           <div className="min-w-0 text-right">
                             <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400">Jumlah Harga Faktur</p>
                             <p className="mt-0.5 font-mono font-black text-emerald-800">Rp {displayInvoiceAmount.toLocaleString('id-ID')}</p>
+                            {displayDiscountTotal > 0 && (
+                              <p className="text-[9px] font-mono text-amber-700">Diskon: -Rp {displayDiscountTotal.toLocaleString('id-ID')}</p>
+                            )}
                           </div>
                           <div className="min-w-0">
                             <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400">Jatuh Tempo</p>
@@ -1471,11 +1724,12 @@ export default function PenerimaanGudangView({
                         </div>
 
                         <div className="mt-2.5">
-                          <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400 mb-1.5">Item Rincian & Margin Jual</p>
+                          <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400 mb-1.5">Item Rincian, Diskon & Margin Jual</p>
                           <div className="space-y-1.5">
                             {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
                               const medNode = medicines.find(m => m.id === line.medicineId);
                               const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
+                              const discPct = line.discountPct ?? 0;
                               const pct = line.marginPct ?? 25;
                               const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
                               return (
@@ -1484,7 +1738,7 @@ export default function PenerimaanGudangView({
                                   <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] text-slate-500">
                                     <span>Qty: <b className="text-slate-700">{line.quantity} pcs</b></span>
                                     <span className="text-right">Batch: <b className="font-mono text-slate-600">{line.batchNo}</b></span>
-                                    <span>HNA: <b className="text-slate-700">Rp {cost.toLocaleString('id-ID')}</b></span>
+                                    <span>HNA: <b className="text-slate-700">Rp {cost.toLocaleString('id-ID')}</b>{discPct > 0 ? ` (Disc ${discPct}%)` : ''}</span>
                                     <span className="text-right">Jual ({pct}%): <b className="text-emerald-700">Rp {sell.toLocaleString('id-ID')}</b></span>
                                   </div>
                                 </div>
@@ -1535,11 +1789,12 @@ export default function PenerimaanGudangView({
                 </div>
 
                 <div className="hidden md:block overflow-x-auto" id="receipts-log-table-container">
-                <table className="w-full text-left border-collapse min-w-[1050px]">
+                <table className="w-full text-left border-collapse min-w-[1120px]">
                   <thead>
                     <tr className="bg-slate-55 border-b border-slate-100 text-slate-500 font-bold text-[10px] uppercase">
                       <th className="p-4">No. Faktur & Tgl</th>
                       <th className="p-4">Nama PBF (Per Faktur)</th>
+                      <th className="p-4 text-right">Diskon Faktur</th>
                       <th className="p-4 text-right">Jumlah Harga Faktur</th>
                       <th className="p-4">Tgl Jatuh Tempo</th>
                       <th className="p-4">Status Pembayaran</th>
@@ -1552,6 +1807,10 @@ export default function PenerimaanGudangView({
                     {receipts.map((rcp) => {
                       const totalItems = (Array.isArray(rcp.items) ? rcp.items : []).reduce((sum, i) => sum + i.quantity, 0);
                       const displayPbf = rcp.pbfName || (rcp.sourceType === 'Instalasi Farmasi Kota' ? 'IFK Kota Parepare' : COMMON_PBF_LIST[0].name);
+                      const displayDiscountTotal =
+                        rcp.discountTotalAmount != null
+                          ? rcp.discountTotalAmount
+                          : computeItemsTotalDiscount(rcp.items || []);
                       const displayInvoiceAmount =
                         rcp.invoiceTotalAmount != null && rcp.invoiceTotalAmount > 0
                           ? rcp.invoiceTotalAmount
@@ -1583,6 +1842,15 @@ export default function PenerimaanGudangView({
                                 <span className="inline-block mt-0.5 text-[10px] font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                                   Ref SP: {rcp.spNo}
                                 </span>
+                              )}
+                            </td>
+                            <td className="p-4 text-right">
+                              {displayDiscountTotal > 0 ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 font-mono font-bold text-xs">
+                                  -Rp {displayDiscountTotal.toLocaleString('id-ID')}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 font-mono text-xs">Rp 0</span>
                               )}
                             </td>
                             <td className="p-4 text-right">
@@ -1696,13 +1964,14 @@ export default function PenerimaanGudangView({
                           
                           {/* Nested details drawer view */}
                           <tr className="bg-slate-50/40">
-                            <td colSpan={8} className="p-4 border-b border-slate-100">
+                            <td colSpan={9} className="p-4 border-b border-slate-100">
                               <div className="px-4 py-2 border-l-2 border-slate-200">
-                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">Item Rincian Penerimaan & Margin Harga Jual:</p>
+                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">Item Rincian Penerimaan, Diskon Faktur & Margin Harga Jual:</p>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                   {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
                                     const medNode = medicines.find(m => m.id === line.medicineId);
                                     const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
+                                    const discPct = line.discountPct ?? 0;
                                     const pct = line.marginPct ?? 25;
                                     const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
                                     const profileLabel = MARGIN_PROFILE_PRESETS.find(p => p.id === line.marginProfile)?.shortLabel;
@@ -1724,6 +1993,10 @@ export default function PenerimaanGudangView({
                                           <span>HNA Masuk: <span className="font-bold text-slate-700">Rp {cost.toLocaleString('id-ID')}</span></span>
                                           <span>Margin: <span className="font-bold text-emerald-700">{pct}%</span></span>
                                         </div>
+                                        <div className="flex justify-between items-center text-[11px] text-slate-500">
+                                          <span>Diskon Item: <span className="font-bold text-amber-700">{discPct > 0 ? `${discPct}%` : '0%'}</span></span>
+                                          <span>HNA Netto: <span className="font-bold text-slate-700">Rp {computeItemNetCost(cost, discPct, line.discountAmount).toLocaleString('id-ID')}</span></span>
+                                        </div>
                                         <div className="flex justify-between items-center text-[11px] bg-emerald-50/70 px-2 py-1 rounded border border-emerald-100">
                                           <span className="text-emerald-800 font-semibold">Harga Jual:</span>
                                           <span className="font-black text-emerald-800 font-mono">Rp {sell.toLocaleString('id-ID')}</span>
@@ -1739,6 +2012,7 @@ export default function PenerimaanGudangView({
                                 <div className="mt-3 flex flex-wrap gap-4 text-[10px] text-slate-500 border-t border-slate-100 pt-2">
                                   <span>Petugas Penerima: <b className="text-slate-700">{rcp.gudangOfficer}</b></span>
                                   <span>Nama PBF: <b className="text-slate-700">{displayPbf}</b></span>
+                                  <span>Total Diskon Faktur: <b className="text-amber-700 font-mono">Rp {displayDiscountTotal.toLocaleString('id-ID')}</b></span>
                                   <span>Jatuh Tempo: <b className="text-slate-700 font-mono">{displayDueDate}</b></span>
                                   <span>Status Pembayaran: <b className={displayPayStatus === 'Lunas' ? 'text-emerald-700' : 'text-rose-700'}>{displayPayStatus}</b></span>
                                   {rcp.verifiedByAPJ && <span>Diverifikasi Oleh: <b className="text-slate-700">{rcp.apjName}</b></span>}
@@ -1767,7 +2041,7 @@ export default function PenerimaanGudangView({
             <div className="p-4 md:p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50 sticky top-0 z-10">
               <div>
                 <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <Edit className="w-4 h-4 text-teal-600" /> Edit Faktur Penerimaan PBF, Jatuh Tempo & Status Pembayaran
+                  <Edit className="w-4 h-4 text-teal-600" /> Edit Faktur Penerimaan PBF, Diskon, Jatuh Tempo & Status Pembayaran
                 </h3>
                 <p className="text-[11px] text-slate-500 font-mono mt-0.5">ID Dokumen: {editingReceipt.id}</p>
               </div>
@@ -1882,7 +2156,7 @@ export default function PenerimaanGudangView({
               <div className="border border-slate-150 rounded-xl overflow-hidden bg-slate-50 p-3 md:p-4 space-y-4">
                 <div className="flex justify-between items-center">
                   <h4 className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Item Diterima ({editItems.length})</h4>
-                  <span className="text-[10px] text-slate-400 font-medium italic">Tambahkan obat baru atau ubah margin/harga jual di bawah</span>
+                  <span className="text-[10px] text-slate-400 font-medium italic">Tambahkan obat baru atau ubah diskon/margin/harga jual di bawah</span>
                 </div>
 
                 {/* Edit Items List */}
@@ -1899,6 +2173,7 @@ export default function PenerimaanGudangView({
                           <th className="p-2">Batch & ED</th>
                           <th className="p-2 text-right">Jumlah</th>
                           <th className="p-2 text-right">HNA Satuan</th>
+                          <th className="p-2 text-right">Diskon (%)</th>
                           <th className="p-2 text-right">Margin (%)</th>
                           <th className="p-2 text-right">Harga Jual</th>
                           <th className="p-2 text-center w-12">Aksi</th>
@@ -1908,6 +2183,7 @@ export default function PenerimaanGudangView({
                         {editItems.map((it, idx) => {
                           const originalMed = medicines.find(m => m.id === it.medicineId);
                           const cost = it.price !== undefined ? it.price : getDrugDefaultPrice(it.medicineId);
+                          const discPct = it.discountPct ?? 0;
                           const pct = it.marginPct ?? 25;
                           const sell = it.sellPrice !== undefined ? it.sellPrice : computeSellPriceFromMargin(cost, pct);
                           return (
@@ -1919,6 +2195,31 @@ export default function PenerimaanGudangView({
                               </td>
                               <td className="p-2 text-right font-bold text-slate-700">{it.quantity} pcs</td>
                               <td className="p-2 text-right font-mono text-slate-700">Rp {cost.toLocaleString('id-ID')}</td>
+                              <td className="p-2 text-right">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  max="100"
+                                  value={discPct === 0 ? '' : discPct}
+                                  placeholder="0"
+                                  onChange={(e) => {
+                                    const nextDisc = Math.max(0, Math.min(100, parseFlexibleNumber(e.target.value)));
+                                    const nextEdit = editItems.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            discountPct: nextDisc,
+                                            discountAmount: Math.round(Number(x.quantity || 0) * cost * (nextDisc / 100))
+                                          }
+                                        : x
+                                    );
+                                    setEditItems(nextEdit);
+                                    setEditInvoiceTotalAmount(computeItemsTotalCost(nextEdit));
+                                  }}
+                                  className="w-16 border border-amber-300 rounded px-1.5 py-0.5 text-right font-mono font-bold text-amber-800"
+                                />
+                              </td>
                               <td className="p-2 text-right">
                                 <input
                                   type="number"
@@ -1975,38 +2276,73 @@ export default function PenerimaanGudangView({
                 {/* Form to insert item inside edit list */}
                 <div className="bg-slate-100/90 p-3 rounded-lg border border-slate-200/60 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                   
-                  <div className="md:col-span-5">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Nama Obat</label>
-                    <input
-                      type="text"
-                      value={editMSearchTerm}
-                      onChange={(e) => setEditMSearchTerm(e.target.value)}
-                      placeholder="Cari obat..."
-                      className="w-full text-xs p-1.5 bg-white rounded-md border border-slate-200"
-                    />
-                    <select
-                      value={editSelectedMedId}
-                      onChange={(e) => {
-                        const mId = e.target.value;
-                        setEditSelectedMedId(mId);
-                        const medObj = medicines.find(x => x.id === mId);
-                        const standardPrice = getDrugDefaultPrice(mId);
-                        const sug = getSuggestedMarginProfile(medObj, standardPrice);
-                        setEditPrice(standardPrice);
-                        setEditMarginProfile(sug.profile);
-                        setEditMarginPct(sug.pct);
-                        setEditSellPrice(computeSellPriceFromMargin(standardPrice, sug.pct));
-                      }}
-                      className="w-full text-xs p-1.5 mt-1 bg-white rounded-md border border-slate-200"
-                    >
-                      <option value="">-- Pilih Obat --</option>
-                      {medicines
-                        .filter(m => String(m?.name || '').toLowerCase().includes(editMSearchTerm.toLowerCase()))
-                        .map(m => (
-                          <option key={m.id} value={m.id}>{m.name} ({m.unit})</option>
-                        ))
-                      }
-                    </select>
+                  <div className="md:col-span-5 relative">
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Nama Obat (Ketik & Pilih Langsung)</label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={editMSearchTerm}
+                        onFocus={() => setIsEditMedDropdownOpen(true)}
+                        onBlur={() => {
+                          setTimeout(() => setIsEditMedDropdownOpen(false), 180);
+                        }}
+                        onChange={(e) => {
+                          setEditMSearchTerm(e.target.value);
+                          setEditSelectedMedId('');
+                          setIsEditMedDropdownOpen(true);
+                        }}
+                        placeholder="Ketik nama obat..."
+                        className={`w-full text-xs p-1.5 pr-7 bg-white rounded-md border ${
+                          editSelectedMedId ? 'border-emerald-500 font-bold text-emerald-950' : 'border-slate-200'
+                        }`}
+                      />
+                      {(editMSearchTerm || editSelectedMedId) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditMSearchTerm('');
+                            setEditSelectedMedId('');
+                            setEditPrice(0);
+                            setEditDiscountPct(0);
+                            setEditSellPrice(0);
+                            setIsEditMedDropdownOpen(true);
+                          }}
+                          className="absolute right-1.5 top-1.5 text-slate-400 hover:text-slate-600"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {isEditMedDropdownOpen && (
+                        <div className="absolute z-30 left-0 right-0 mt-1 max-h-48 overflow-y-auto rounded-xl border border-emerald-200 bg-white shadow-lg divide-y divide-slate-100">
+                          {filteredEditMedicines.length === 0 ? (
+                            <div className="p-2.5 text-xs text-slate-400 italic">Tidak ada obat cocok</div>
+                          ) : (
+                            filteredEditMedicines.map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setEditSelectedMedId(m.id);
+                                  setEditMSearchTerm(`${m.name} (${m.unit})`);
+                                  setIsEditMedDropdownOpen(false);
+                                  const sug = getSuggestedMarginProfile(m, 0);
+                                  setEditPrice(0);
+                                  setEditDiscountPct(0);
+                                  setEditMarginProfile(sug.profile);
+                                  setEditMarginPct(sug.pct);
+                                  setEditSellPrice(0);
+                                }}
+                                className="w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 flex items-center justify-between gap-2"
+                              >
+                                <span className="font-semibold text-slate-800 truncate">{m.name}</span>
+                                <span className="text-[10px] font-bold text-slate-500 uppercase">{m.unit}</span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="md:col-span-2">
@@ -2053,7 +2389,7 @@ export default function PenerimaanGudangView({
 
                   {/* Pricing & per-item margin fields */}
                   <div className="md:col-span-12 mt-2 bg-emerald-50/70 p-2.5 rounded-lg border border-emerald-200 flex flex-wrap items-center gap-3">
-                    <span className="text-[10px] font-bold text-emerald-900 uppercase shrink-0">HNA & Margin Item:</span>
+                    <span className="text-[10px] font-bold text-emerald-900 uppercase shrink-0">HNA, Diskon & Margin Item:</span>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] text-slate-600">HNA Rp</span>
                       <input
@@ -2063,15 +2399,31 @@ export default function PenerimaanGudangView({
                         onChange={(e) => {
                           const c = Math.max(0, Math.round(parseFlexibleNumber(e.target.value)));
                           setEditPrice(c);
-                          if (editSellPrice > 0 && c > 0) {
+                          if (c <= 0) {
+                            setEditSellPrice(0);
+                          } else if (editSellPrice > 0) {
                             setEditMarginPct(computeMarginFromSellPrice(c, editSellPrice));
                           } else {
                             setEditSellPrice(computeSellPriceFromMargin(c, editMarginPct));
                           }
                         }}
-                        placeholder="HNA"
+                        placeholder="Wajib isi HNA"
                         className="text-xs p-1 w-28 bg-white rounded-md border border-slate-200 font-bold text-slate-800 font-mono"
                       />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-amber-800">Diskon</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        max="100"
+                        value={editDiscountPct === 0 ? '' : editDiscountPct}
+                        onChange={(e) => setEditDiscountPct(Math.max(0, Math.min(100, parseFlexibleNumber(e.target.value))))}
+                        placeholder="0"
+                        className="text-xs p-1 w-14 bg-white rounded-md border border-amber-300 font-bold text-amber-800 font-mono text-right"
+                      />
+                      <span className="text-xs font-bold text-amber-700">%</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] font-semibold text-emerald-800">Harga Jual Rp</span>
@@ -2082,8 +2434,7 @@ export default function PenerimaanGudangView({
                         onChange={(e) => {
                           const s = Math.max(0, Math.round(parseFlexibleNumber(e.target.value)));
                           setEditSellPrice(s);
-                          const c = editPrice || getDrugDefaultPrice(editSelectedMedId);
-                          if (c > 0 && s > 0) setEditMarginPct(computeMarginFromSellPrice(c, s));
+                          if (editPrice > 0 && s > 0) setEditMarginPct(computeMarginFromSellPrice(editPrice, s));
                         }}
                         placeholder="Harga Jual"
                         className="text-xs p-1 w-28 bg-white rounded-md border-2 border-emerald-500 font-black text-emerald-900 font-mono"
@@ -2098,7 +2449,9 @@ export default function PenerimaanGudangView({
                         onChange={(e) => {
                           const p = Math.max(0, parseFlexibleNumber(e.target.value));
                           setEditMarginPct(p);
-                          setEditSellPrice(computeSellPriceFromMargin(editPrice || getDrugDefaultPrice(editSelectedMedId), p));
+                          if (editPrice > 0) {
+                            setEditSellPrice(computeSellPriceFromMargin(editPrice, p));
+                          }
                         }}
                         className="text-xs p-1 w-16 bg-white rounded-md border border-emerald-300 font-bold text-emerald-700 font-mono text-right"
                       />

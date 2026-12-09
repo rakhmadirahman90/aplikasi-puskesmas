@@ -612,6 +612,9 @@ export default function App() {
         qSnap.forEach((docSnap) => {
           updatedMedicines.push(docSnap.data() as Medicine);
         });
+        updatedMedicines.sort((a, b) =>
+          String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' })
+        );
         setMedicines(updatedMedicines);
       }, (error) => addNotification('error', `Katalog obat gagal dimuat: ${error?.message || 'akses database ditolak'}`));
       unsubscribes.push(unsubMedicines);
@@ -998,7 +1001,8 @@ export default function App() {
 
       // Catat juga ke disposals sebagai berita acara koreksi opname live bila ada selisih
       if (record.varianceQty !== 0) {
-        const reasonDetail = `Stok Opname Live Tanpa Tutup Toko (${record.rackLocation}) • Snapshot: ${record.systemStockAtSnapshot}, Terjual saat hitung: ${record.soldDuringOpnameQty}, Fisik: ${record.physicalCountedQty}, Selisih: ${record.varianceQty > 0 ? `+${record.varianceQty}` : record.varianceQty}`;
+        const userReasonNote = record.reason ? ` • Keterangan Selisih: ${record.reason}` : '';
+        const reasonDetail = `Stok Opname Live Tanpa Tutup Toko (${record.rackLocation}) • Snapshot: ${record.systemStockAtSnapshot}, Terjual saat hitung: ${record.soldDuringOpnameQty}, Fisik: ${record.physicalCountedQty}, Selisih: ${record.varianceQty > 0 ? `+${record.varianceQty}` : record.varianceQty}${userReasonNote}`;
         const opnameAuditDoc: Disposal = {
           id: `BA-OPNAME-${record.id}`,
           documentNo: `BA-LIVE-OPNAME/${systemDate.replace(/-/g, '')}/${record.medicineId}`,

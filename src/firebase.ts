@@ -343,10 +343,17 @@ function addDaysToIsoDate(isoDate: string, days: number): string {
 
 function normalizeReceiptRecord(r: any, idx = 0): any {
   const items = Array.isArray(r?.items) ? r.items : [];
-  const computedTotal = items.reduce(
-    (sum: number, it: any) => sum + Number(it?.quantity || 0) * Number(it?.price || 1000),
-    0
-  );
+  let computedDiscountTotal = 0;
+  const computedTotal = items.reduce((sum: number, it: any) => {
+    const gross = Number(it?.quantity || 0) * Number(it?.price || 1000);
+    const discPct = Math.min(100, Math.max(0, Number(it?.discountPct || 0)));
+    const discAmt =
+      Number(it?.discountAmount || 0) > 0
+        ? Number(it.discountAmount)
+        : Math.round(gross * (discPct / 100));
+    computedDiscountTotal += discAmt;
+    return sum + Math.max(0, gross - discAmt);
+  }, 0);
   const samplePbfs = [
     'PT Kimia Farma Trading & Distribution',
     'PT Anugrah Argon Medica (AAM)',
@@ -356,6 +363,8 @@ function normalizeReceiptRecord(r: any, idx = 0): any {
   return {
     ...r,
     pbfName: r.pbfName || r.pbf_name || samplePbfs[idx % samplePbfs.length],
+    discountTotalAmount:
+      r.discountTotalAmount != null ? Number(r.discountTotalAmount) : computedDiscountTotal,
     invoiceTotalAmount:
       r.invoiceTotalAmount != null && Number(r.invoiceTotalAmount) > 0
         ? Number(r.invoiceTotalAmount)
@@ -524,7 +533,9 @@ function loadLocal(name: string): Array<{ id: string; data: () => any }> {
     return rows.map((r: any) => ({ id: r.id, data: () => r }));
   }
   if (name === 'medicines') {
-    const rows = getLocalCollection('medicines', INITIAL_MEDICINES);
+    const rows = [...getLocalCollection('medicines', INITIAL_MEDICINES)].sort((a: any, b: any) =>
+      String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' })
+    );
     return rows.map((r: any) => ({
       id: r.id,
       data: () => ({
@@ -634,6 +645,11 @@ function saveLocalDoc(ref: DocRef, data: any) {
   const record = { ...data, id: ref.id };
   if (idx >= 0) list[idx] = record;
   else list.unshift(record);
+  if (ref.collection === 'medicines') {
+    list.sort((a: any, b: any) =>
+      String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' })
+    );
+  }
   setModeAwareCollection(ref.collection, list);
 }
 

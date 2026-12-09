@@ -46,6 +46,8 @@ export interface BatchStock {
   quantity: number;
   source: string;
   price?: number; // Harga masuk obat (HNA)
+  discountPct?: number; // Persentase diskon pembelian per item (%)
+  discountAmount?: number; // Nominal diskon per item (Rp)
   marginPct?: number; // Persentase margin per item (%)
   sellPrice?: number; // Harga jual satuan yang ditetapkan (Rp)
   marginProfile?: MarginProfileType;
@@ -70,6 +72,8 @@ export interface ReceiptItem {
   source: string;
   condition: 'Baik' | 'Rusak';
   price?: number; // Harga masuk obat (HNA)
+  discountPct?: number; // Diskon pembelian per item (%)
+  discountAmount?: number; // Nominal diskon per item (Rp)
   marginPct?: number; // Margin jual per item (%)
   sellPrice?: number; // Harga jual satuan (Rp)
   marginProfile?: MarginProfileType; // Kategori margin (Fast Moving / Slow Moving / Generik / Bermerk)
@@ -85,6 +89,7 @@ export interface Receipt {
   documentNo: string;
   pbfName?: string; // Nama PBF / Distributor (Per Faktur)
   invoiceTotalAmount?: number; // Jumlah Harga Faktur (Rp)
+  discountTotalAmount?: number; // Total Diskon Faktur (Rp)
   dueDate?: string; // Tanggal Jatuh Tempo Pembayaran (YYYY-MM-DD)
   paymentStatus?: InvoicePaymentStatus; // Status Pembayaran Faktur
   paidAt?: string; // Tanggal pelunasan

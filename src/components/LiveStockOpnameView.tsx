@@ -54,6 +54,16 @@ const RACK_OPTIONS = [
   'Lemari Khusus / Narkotika-Psikotropika'
 ];
 
+const OPNAME_VARIANCE_REASON_PRESETS = [
+  'Barang Rusak / Pecah Kemasan',
+  'Kadaluarsa (ED) / Mendekati ED',
+  'Selisih Hitung / Lupa Input Kasir',
+  'Hilang / Susut Persediaan',
+  'Bonus / Lebih Kirim dari PBF',
+  'Retur Belum Tercatat di Sistem',
+  'Sampel / Pemakaian Internal'
+];
+
 const assignDefaultRack = (m: Medicine): string => {
   if (m.itemKind === 'bmhp') return 'Rak BMHP & Alkes';
   if (m.isNarkotikaPsikotropika || m.group !== 'biasa') return 'Lemari Khusus / Narkotika-Psikotropika';
@@ -149,7 +159,7 @@ export default function LiveStockOpnameView({
   };
 
   // Start / lock snapshot for a single item so cashier can keep selling without skewing count
-  const handleStartItemSnapshot = (med: Medicine, initialInput?: string) => {
+  const handleStartItemSnapshot = (med: Medicine, initialInput?: string, initialReason?: string) => {
     const currentSysQty = Number(unitStockMap[med.id]?.total || 0);
     setActiveSnapshots((prev) => {
       const existing = prev[med.id];
@@ -160,7 +170,7 @@ export default function LiveStockOpnameView({
           systemStockAtSnapshot: existing ? existing.systemStockAtSnapshot : currentSysQty,
           physicalQtyInput: initialInput !== undefined ? initialInput : existing?.physicalQtyInput ?? String(currentSysQty),
           rackLocation: existing?.rackLocation || assignDefaultRack(med),
-          reason: existing?.reason || 'Penyesuaian Stok Opname Harian (Tanpa Tutup Toko)'
+          reason: initialReason !== undefined ? initialReason : (existing?.reason ?? '')
         }
       };
     });
@@ -177,7 +187,7 @@ export default function LiveStockOpnameView({
           systemStockAtSnapshot: row.currentSystemStock,
           physicalQtyInput: '',
           rackLocation: row.rackLocation,
-          reason: `Opname Cicil ${selectedRack}`
+          reason: ''
         };
       }
     });
@@ -197,7 +207,10 @@ export default function LiveStockOpnameView({
   };
 
   const rowsData = useMemo(() => {
-    return medicines.map((med) => {
+    const sortedMeds = [...medicines].sort((a, b) =>
+      String(a?.name || '').localeCompare(String(b?.name || ''), 'id', { sensitivity: 'base' })
+    );
+    return sortedMeds.map((med) => {
       const currentSystemStock = Number(unitStockMap[med.id]?.total || 0);
       const snap = activeSnapshots[med.id];
       const rackLocation = snap?.rackLocation || assignDefaultRack(med);
@@ -245,6 +258,14 @@ export default function LiveStockOpnameView({
       onNotify?.('warning', `Masukkan jumlah fisik hasil hitung untuk ${row.medicine.name} terlebih dahulu.`);
       return;
     }
+    const reasonText = (row.snap?.reason || '').trim();
+    if (row.variance !== 0 && !reasonText) {
+      onNotify?.(
+        'warning',
+        `Terdapat selisih stok (${row.variance > 0 ? `+${row.variance}` : row.variance} ${row.medicine.unit}) pada ${row.medicine.name}. Mohon isi kolom Keterangan (Penyebab Selisih) terlebih dahulu.`
+      );
+      return;
+    }
     setIsSubmittingId(row.medicine.id);
     try {
       const record: LiveOpnameRecord = {
@@ -264,7 +285,7 @@ export default function LiveStockOpnameView({
         varianceQty: row.variance,
         officerName: userName,
         officerUsername: userUsername,
-        reason: row.snap?.reason || 'Stok Opname Live Tanpa Tutup Toko'
+        reason: reasonText || (row.variance === 0 ? 'Stok Fisik Sesuai Sistem (Cocok)' : 'Penyesuaian Stok Opname')
       };
 
       await onApplyStockAdjustment(targetUnit, row.medicine.id, row.physicalQty, record);
@@ -272,7 +293,7 @@ export default function LiveStockOpnameView({
       handleClearSnapshot(row.medicine.id);
       onNotify?.(
         'success',
-        `Stok ${row.medicine.name} disesuaikan ke ${row.physicalQty} ${row.medicine.unit} (Selisih: ${row.variance > 0 ? `+${row.variance}` : row.variance}) tanpa menghentikan kasir.`
+        `Stok ${row.medicine.name} disesuaikan ke ${row.physicalQty} ${row.medicine.unit} (Selisih: ${row.variance > 0 ? `+${row.variance}` : row.variance})${reasonText ? ` • Ket: ${reasonText}` : ''} tanpa menghentikan kasir.`
       );
     } catch (e: any) {
       onNotify?.('error', e?.message || 'Gagal menyimpan penyesuaian stok opname.');
@@ -290,11 +311,22 @@ export default function LiveStockOpnameView({
       onNotify?.('warning', 'Belum ada item yang diisi jumlah stok fisiknya.');
       return;
     }
+    const missingReasonRow = readyToPostRows.find(
+      (r) => r.variance !== 0 && !(r.snap?.reason || '').trim()
+    );
+    if (missingReasonRow) {
+      onNotify?.(
+        'warning',
+        `Item "${missingReasonRow.medicine.name}" memiliki selisih (${missingReasonRow.variance > 0 ? `+${missingReasonRow.variance}` : missingReasonRow.variance}). Mohon isi kolom Keterangan (Penyebab Selisih) sebelum menyimpan.`
+      );
+      return;
+    }
     setIsBatchSubmitting(true);
     try {
       const newRecords: LiveOpnameRecord[] = [];
       for (const row of readyToPostRows) {
         if (row.physicalQty === null) continue;
+        const reasonText = (row.snap?.reason || '').trim();
         const record: LiveOpnameRecord = {
           id: `OPN-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
           date: systemDate,
@@ -312,7 +344,7 @@ export default function LiveStockOpnameView({
           varianceQty: row.variance,
           officerName: userName,
           officerUsername: userUsername,
-          reason: row.snap?.reason || 'Stok Opname Live Tanpa Tutup Toko'
+          reason: reasonText || (row.variance === 0 ? 'Stok Fisik Sesuai Sistem (Cocok)' : 'Penyesuaian Stok Opname')
         };
         await onApplyStockAdjustment(targetUnit, row.medicine.id, row.physicalQty, record);
         newRecords.push(record);
@@ -344,6 +376,7 @@ export default function LiveStockOpnameView({
       'Stok Sistem Seharusnya',
       'Stok Fisik Dihitung',
       'Selisih',
+      'Keterangan / Penyebab Selisih',
       'Petugas Opname'
     ];
     const csvRows = [headers.join(',')];
@@ -362,6 +395,7 @@ export default function LiveStockOpnameView({
           rec.expectedCurrentSystemStock,
           rec.physicalCountedQty,
           rec.varianceQty,
+          `"${(rec.reason || '-').replace(/"/g, '""')}"`,
           `"${rec.officerName.replace(/"/g, '""')}"`
         ].join(',')
       );
@@ -546,17 +580,24 @@ export default function LiveStockOpnameView({
           </div>
         </div>
 
+        <datalist id="opname-variance-reasons-list">
+          {OPNAME_VARIANCE_REASON_PRESETS.map((reasonOpt) => (
+            <option key={reasonOpt} value={reasonOpt} />
+          ))}
+        </datalist>
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs min-w-[980px]">
+          <table className="w-full text-left border-collapse text-xs min-w-[1160px]">
             <thead>
               <tr className="bg-slate-100/80 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="p-3">Nama Obat / Barang & Rak</th>
+                <th className="p-3">Nama Obat / Barang (A–Z) & Rak</th>
                 <th className="p-3 text-center">Waktu Snapshot</th>
                 <th className="p-3 text-center bg-slate-50">Stok Sistem Awal</th>
                 <th className="p-3 text-center bg-sky-50/60 text-sky-800">Terjual Saat Opname</th>
                 <th className="p-3 text-center bg-indigo-50/60 text-indigo-900">Stok Sistem Seharusnya</th>
-                <th className="p-3 text-center bg-emerald-50/60 text-emerald-900 w-44">Stok Fisik Dihitung</th>
+                <th className="p-3 text-center bg-emerald-50/60 text-emerald-900 w-36">Stok Fisik Dihitung</th>
                 <th className="p-3 text-center">Selisih Murni</th>
+                <th className="p-3 bg-amber-50/60 text-amber-900 min-w-[230px]">Keterangan (Penyebab Selisih)</th>
                 <th className="p-3 text-right">Aksi Posting (Cicil)</th>
               </tr>
             </thead>
@@ -656,7 +697,7 @@ export default function LiveStockOpnameView({
                             }));
                           }
                         }}
-                        className="w-32 px-3 py-1.5 rounded-xl border border-emerald-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 bg-white text-center font-mono font-extrabold text-slate-900 text-xs outline-none"
+                        className="w-28 px-3 py-1.5 rounded-xl border border-emerald-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 bg-white text-center font-mono font-extrabold text-slate-900 text-xs outline-none"
                       />
                     </td>
 
@@ -678,6 +719,45 @@ export default function LiveStockOpnameView({
                           {row.variance > 0 ? `+${row.variance}` : row.variance} {row.medicine.unit}
                         </span>
                       )}
+                    </td>
+
+                    <td className="p-3 bg-amber-50/20">
+                      <div className="space-y-1">
+                        <input
+                          type="text"
+                          list="opname-variance-reasons-list"
+                          placeholder={
+                            row.hasPhysicalInput && row.variance !== 0
+                              ? 'Wajib isi penyebab selisih...'
+                              : 'Keterangan selisih (mis: Rusak, ED, Lupa input...)'
+                          }
+                          value={row.snap?.reason ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!row.snap) {
+                              handleStartItemSnapshot(row.medicine, '', val);
+                            } else {
+                              setActiveSnapshots((prev) => ({
+                                ...prev,
+                                [row.medicine.id]: {
+                                  ...prev[row.medicine.id],
+                                  reason: val
+                                }
+                              }));
+                            }
+                          }}
+                          className={`w-full px-2.5 py-1.5 rounded-xl border text-xs outline-none transition ${
+                            row.hasPhysicalInput && row.variance !== 0 && !(row.snap?.reason || '').trim()
+                              ? 'border-amber-400 bg-amber-50/70 text-amber-950 placeholder-amber-600 focus:border-amber-600 focus:ring-2 focus:ring-amber-500/20'
+                              : 'border-slate-200 bg-white text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20'
+                          }`}
+                        />
+                        {row.hasPhysicalInput && row.variance !== 0 && !(row.snap?.reason || '').trim() && (
+                          <span className="block text-[10px] font-semibold text-amber-700">
+                            Pilih atau ketik alasan mengapa terjadi selisih
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="p-3 text-right">
@@ -712,7 +792,7 @@ export default function LiveStockOpnameView({
               Riwayat Berita Acara Stok Opname Live ({opnameHistory.length} Penyesuaian Tercatat)
             </h3>
             <p className="text-[11px] text-slate-500">
-              Setiap penyesuaian stok opname tercatat beserta nama akun pegawai, waktu snapshot, dan kompensasi penjualan kasir.
+              Setiap penyesuaian stok opname tercatat beserta nama akun pegawai, waktu snapshot, kompensasi penjualan kasir, dan keterangan penyebab selisih.
             </p>
           </div>
           {opnameHistory.length > 0 && (
@@ -732,7 +812,7 @@ export default function LiveStockOpnameView({
           </div>
         ) : (
           <div className="overflow-x-auto max-h-80">
-            <table className="w-full text-left border-collapse text-xs min-w-[880px]">
+            <table className="w-full text-left border-collapse text-xs min-w-[1020px]">
               <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase sticky top-0">
                 <tr>
                   <th className="p-3">No. Opname & Waktu</th>
@@ -742,6 +822,7 @@ export default function LiveStockOpnameView({
                   <th className="p-3 text-center">Terjual Saat Hitung</th>
                   <th className="p-3 text-center">Fisik Dihitung</th>
                   <th className="p-3 text-center">Selisih</th>
+                  <th className="p-3">Keterangan (Penyebab Selisih)</th>
                   <th className="p-3">Pegawai Opname</th>
                 </tr>
               </thead>
@@ -774,6 +855,11 @@ export default function LiveStockOpnameView({
                         }`}
                       >
                         {rec.varianceQty > 0 ? `+${rec.varianceQty}` : rec.varianceQty}
+                      </span>
+                    </td>
+                    <td className="p-3 text-slate-700">
+                      <span className="inline-block px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-900 font-medium text-[11px]">
+                        {rec.reason || '-'}
                       </span>
                     </td>
                     <td className="p-3 font-semibold text-slate-700">
