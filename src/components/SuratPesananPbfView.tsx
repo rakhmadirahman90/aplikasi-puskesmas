@@ -31,6 +31,8 @@ import {
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
+import DateInputDdMmYyyy from './DateInputDdMmYyyy';
+import { formatDateDdMmYyyy } from '../utils/dateFormat';
 
 interface SuratPesananPbfViewProps {
   medicines: Medicine[];
@@ -810,7 +812,7 @@ export default function SuratPesananPbfView({
       y += 7;
     }
 
-    // Signature block
+    // Signature block (Hanya TTD Apoteker Penanggung Jawab / APJ)
     y = Math.max(y + 4, 210);
     if (y > 240) {
       doc.addPage();
@@ -819,13 +821,7 @@ export default function SuratPesananPbfView({
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
-    doc.text('Penerima Pesanan (PBF),', 22, y + 5);
-    doc.text('_____________________________', 18, y + 32);
-    doc.setFontSize(8);
-    doc.text('Tanda Tangan & Stempel PBF', 22, y + 37);
-
-    doc.setFontSize(9.5);
-    doc.text(`Parepare, ${sp.date}`, pageW - 78, y);
+    doc.text(`Parepare, ${formatDateDdMmYyyy(sp.date)}`, pageW - 78, y);
     doc.text('Apoteker Penanggung Jawab,', pageW - 78, y + 5);
 
     // Embed TTD Digital APJ (+ Stempel Apotek) into PDF
@@ -869,7 +865,7 @@ export default function SuratPesananPbfView({
         [sp.pharmacyAddress],
         [],
         [`SURAT PESANAN (${sp.category.toUpperCase()})`],
-        [`Nomor SP: ${sp.spNo}`, '', `Tanggal: ${sp.date}`],
+        [`Nomor SP: ${sp.spNo}`, '', `Tanggal: ${formatDateDdMmYyyy(sp.date)}`],
         [`Kepada PBF: ${sp.pbfName}`],
         [`Alamat PBF: ${sp.pbfAddress || '-'}`],
         [],
@@ -887,7 +883,7 @@ export default function SuratPesananPbfView({
         [],
         ['Catatan:', sp.notes || '-'],
         [],
-        ['', '', '', '', '', `Parepare, ${sp.date}`],
+        ['', '', '', '', '', `Parepare, ${formatDateDdMmYyyy(sp.date)}`],
         ['', '', '', '', '', 'Apoteker Penanggung Jawab'],
         [],
         ['', '', '', '', '', sp.apjName],
@@ -916,7 +912,7 @@ export default function SuratPesananPbfView({
       const shareText = [
         `*SURAT PESANAN OBAT / BMHP (${sp.category.toUpperCase()})*`,
         `No. SP: *${sp.spNo}*`,
-        `Tanggal: ${sp.date}`,
+        `Tanggal: ${formatDateDdMmYyyy(sp.date)}`,
         `Dari: *${sp.pharmacyName}* (${sp.siaNo})`,
         `APJ: ${sp.apjName} (${sp.sipaNo})`,
         `Kepada Yth: *${sp.pbfName}*`,
@@ -1275,14 +1271,13 @@ export default function SuratPesananPbfView({
 
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Tanggal Surat Pesanan
+                Tanggal Surat Pesanan (Tgl/Bln/Thn)
               </label>
-              <input
-                type="date"
+              <DateInputDdMmYyyy
                 required
                 value={spDate}
-                onChange={(e) => setSpDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono text-slate-800 bg-white"
+                onChange={(val) => setSpDate(val)}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono text-slate-800 bg-white min-h-[44px]"
               />
             </div>
 
@@ -1610,7 +1605,7 @@ export default function SuratPesananPbfView({
                   <td className="p-3.5">
                     <div className="font-mono font-bold text-slate-900">{sp.spNo}</div>
                     <div className="text-[11px] text-slate-500">
-                      Tgl: {sp.date} • APJ: {sp.apjName}
+                      Tgl: {formatDateDdMmYyyy(sp.date)} • APJ: {sp.apjName}
                     </div>
                   </td>
                   <td className="p-3.5">
@@ -1913,24 +1908,11 @@ export default function SuratPesananPbfView({
                 </div>
               )}
 
-              {/* Signatures with Digital APJ Signature & Official Pharmacy Stamp */}
-              <div className="grid grid-cols-2 gap-6 pt-4 text-xs items-end">
-                <div className="text-center flex flex-col justify-between min-h-[150px]">
+              {/* Signature block: Hanya TTD Digital APJ & Stempel Resmi Apotek (Tanpa TTD PBF) */}
+              <div className="flex justify-end pt-4 text-xs">
+                <div className="w-72 text-center flex flex-col justify-between min-h-[150px]" id="sp-apj-signature-block">
                   <div>
-                    <div className="text-slate-500">Diterima oleh PBF,</div>
-                    <div className="font-semibold">{activePreviewSp.pbfName}</div>
-                  </div>
-                  <div className="pt-12">
-                    <div className="border-b border-slate-400 w-48 mx-auto" />
-                    <div className="text-[10px] text-slate-500 mt-1">
-                      Tanda Tangan & Stempel PBF
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-center flex flex-col justify-between min-h-[150px]" id="sp-apj-signature-block">
-                  <div>
-                    <div>Parepare, {activePreviewSp.date}</div>
+                    <div>Parepare, {formatDateDdMmYyyy(activePreviewSp.date)}</div>
                     <div className="font-semibold">Apoteker Penanggung Jawab,</div>
                   </div>
 

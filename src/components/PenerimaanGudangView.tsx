@@ -39,6 +39,8 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import SuratPesananPbfView, { COMMON_PBF_LIST } from './SuratPesananPbfView';
+import DateInputDdMmYyyy from './DateInputDdMmYyyy';
+import { formatDateDdMmYyyy } from '../utils/dateFormat';
 
 interface PenerimaanGudangViewProps {
   medicines: Medicine[];
@@ -234,6 +236,7 @@ export default function PenerimaanGudangView({
   const [sourceType, setSourceType] = useState<'Instalasi Farmasi Kota' | 'PBF'>('PBF');
   const [documentType, setDocumentType] = useState<'BAP' | 'Faktur' | 'Surat Jalan'>('Faktur');
   const [documentNo, setDocumentNo] = useState('');
+  const [receiptDate, setReceiptDate] = useState<string>(systemDate);
   const [pbfName, setPbfName] = useState(COMMON_PBF_LIST[0].name);
   const [invoiceTotalAmountInput, setInvoiceTotalAmountInput] = useState<number>(0);
   const [isInvoiceTotalCustom, setIsInvoiceTotalCustom] = useState<boolean>(false);
@@ -242,6 +245,10 @@ export default function PenerimaanGudangView({
   const [spNoRef, setSpNoRef] = useState<string>('');
   const [gudangOfficer, setGudangOfficer] = useState(userName || 'Petugas Farmasi');
   const [items, setItems] = useState<ReceiptItem[]>([]);
+
+  useEffect(() => {
+    setReceiptDate(systemDate);
+  }, [systemDate]);
 
   // Auto-sync invoice total from items unless manually overridden
   const computedItemsGrossSubtotal = useMemo(() => computeItemsTotalGrossCost(items), [items]);
@@ -728,14 +735,15 @@ export default function PenerimaanGudangView({
       return;
     }
 
+    const effectiveReceiptDate = receiptDate || systemDate;
     const finalInvoiceTotal =
       invoiceTotalAmountInput > 0 ? Math.round(invoiceTotalAmountInput) : computeItemsTotalCost(items);
     const finalDiscountTotal = computeItemsTotalDiscount(items);
-    const finalDueDate = dueDate || addDaysToDate(systemDate, 30);
+    const finalDueDate = dueDate || addDaysToDate(effectiveReceiptDate, 30);
 
     const newReceipt: Receipt = {
       id: `RCP-${Date.now().toString().slice(-5)}`,
-      date: systemDate,
+      date: effectiveReceiptDate,
       sourceType: sourceType,
       documentType: documentType,
       documentNo: documentNo,
@@ -744,7 +752,7 @@ export default function PenerimaanGudangView({
       invoiceTotalAmount: finalInvoiceTotal,
       dueDate: finalDueDate,
       paymentStatus: paymentStatus,
-      paidAt: paymentStatus === 'Lunas' ? systemDate : undefined,
+      paidAt: paymentStatus === 'Lunas' ? effectiveReceiptDate : undefined,
       spNo: spNoRef || undefined,
       items: items,
       verifiedByGudang: true,
@@ -760,6 +768,7 @@ export default function PenerimaanGudangView({
     // Reset state
     setShowForm(false);
     setDocumentNo('');
+    setReceiptDate(systemDate);
     setSpNoRef('');
     setItems([]);
     setInvoiceTotalAmountInput(0);
@@ -928,7 +937,7 @@ export default function PenerimaanGudangView({
                 )}
 
                 {/* Baris 1: Informasi Dokumen & Nama PBF (Per Faktur) */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
                       Nama PBF (Per Faktur) <span className="text-rose-500">*</span>
@@ -964,6 +973,19 @@ export default function PenerimaanGudangView({
                       onChange={(e) => setDocumentNo(e.target.value)}
                       className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500 bg-white text-slate-700 font-mono"
                       id="document-no-input"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Tanggal Faktur (Tgl/Bln/Thn) <span className="text-rose-500">*</span>
+                    </label>
+                    <DateInputDdMmYyyy
+                      value={receiptDate}
+                      onChange={(val) => setReceiptDate(val)}
+                      className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs bg-white text-slate-800 min-h-[44px]"
+                      id="receipt-date-input"
                       required
                     />
                   </div>
@@ -1046,13 +1068,12 @@ export default function PenerimaanGudangView({
                   <div>
                     <label className="block text-xs font-bold text-emerald-900 mb-1 flex items-center gap-1.5">
                       <CalendarClock className="w-3.5 h-3.5 text-emerald-600" />
-                      Tanggal Jatuh Tempo Pembayaran
+                      Tanggal Jatuh Tempo Pembayaran (Tgl/Bln/Thn)
                     </label>
-                    <input
-                      type="date"
+                    <DateInputDdMmYyyy
                       value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                      className="w-full border border-emerald-300 rounded-lg px-3 py-1.5 text-xs bg-white text-slate-800 font-semibold"
+                      onChange={(val) => setDueDate(val)}
+                      className="w-full border border-emerald-300 rounded-lg px-3 py-1.5 text-xs bg-white text-slate-800 font-semibold min-h-[44px]"
                       id="invoice-due-date-input"
                     />
                     <div className="flex flex-wrap items-center gap-1 mt-1.5">
@@ -1067,7 +1088,7 @@ export default function PenerimaanGudangView({
                           key={t.label}
                           type="button"
                           onClick={() => {
-                            setDueDate(addDaysToDate(systemDate, t.days));
+                            setDueDate(addDaysToDate(receiptDate || systemDate, t.days));
                             if (t.days === 0) setPaymentStatus('Lunas');
                           }}
                           className="px-1.5 py-0.5 rounded bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold"
@@ -1234,12 +1255,11 @@ export default function PenerimaanGudangView({
                     </div>
 
                     <div className="sm:col-span-2 lg:col-span-2">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Masa Kadaluarsa (ED)</label>
-                      <input
-                        type="date"
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Masa Kadaluarsa / ED (Tgl/Bln/Thn)</label>
+                      <DateInputDdMmYyyy
                         value={expDate}
-                        onChange={(e) => setExpDate(e.target.value)}
-                        className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs bg-white text-slate-700"
+                        onChange={(val) => setExpDate(val)}
+                        className="w-full border border-slate-200 rounded px-2.5 py-1.5 text-xs bg-white text-slate-700 min-h-[44px]"
                         id="medicine-exp-input"
                       />
                     </div>
@@ -1487,7 +1507,7 @@ export default function PenerimaanGudangView({
                                 </td>
                                 <td className="p-3">
                                   <div className="font-bold text-slate-800">{item.quantity} {med?.unit}</div>
-                                  <div className="text-[10px] font-mono text-slate-500">{item.batchNo} • ED: {item.expDate}</div>
+                                  <div className="text-[10px] font-mono text-slate-500">{item.batchNo} • ED: {formatDateDdMmYyyy(item.expDate)}</div>
                                 </td>
                                 <td className="p-3">
                                   <select
@@ -1684,7 +1704,7 @@ export default function PenerimaanGudangView({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-mono font-bold text-[12px] text-slate-800">{rcp.id}</span>
                               <span className="text-[10px] text-slate-400">•</span>
-                              <span className="text-[11px] font-medium text-slate-500">{rcp.date}</span>
+                              <span className="text-[11px] font-medium text-slate-500">{formatDateDdMmYyyy(rcp.date)}</span>
                             </div>
                             <p className="mt-1 text-[11px] text-slate-500 break-words">
                               {rcp.documentType} • <span className="font-mono text-slate-700 font-semibold">{rcp.documentNo}</span>
@@ -1715,7 +1735,7 @@ export default function PenerimaanGudangView({
                           </div>
                           <div className="min-w-0">
                             <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400">Jatuh Tempo</p>
-                            <p className="mt-0.5 font-mono font-semibold text-slate-700">{displayDueDate}</p>
+                            <p className="mt-0.5 font-mono font-semibold text-slate-700">{formatDateDdMmYyyy(displayDueDate)}</p>
                           </div>
                           <div className="min-w-0 text-right">
                             <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400">Total Item</p>
@@ -1830,7 +1850,7 @@ export default function PenerimaanGudangView({
                             <td className="p-4">
                               <div className="font-mono font-bold text-slate-800">{rcp.documentNo}</div>
                               <div className="text-[10px] text-slate-500 mt-0.5">
-                                {rcp.documentType} • Tgl: <b>{rcp.date}</b> ({rcp.id})
+                                {rcp.documentType} • Tgl: <b>{formatDateDdMmYyyy(rcp.date)}</b> ({rcp.id})
                               </div>
                             </td>
                             <td className="p-4">
@@ -1859,7 +1879,7 @@ export default function PenerimaanGudangView({
                               </span>
                             </td>
                             <td className="p-4">
-                              <div className="font-mono font-bold text-slate-800">{displayDueDate}</div>
+                              <div className="font-mono font-bold text-slate-800">{formatDateDdMmYyyy(displayDueDate)}</div>
                               {displayPayStatus !== 'Lunas' && (
                                 <span className={`inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded ${
                                   daysUntilDue < 0
@@ -2002,7 +2022,7 @@ export default function PenerimaanGudangView({
                                           <span className="font-black text-emerald-800 font-mono">Rp {sell.toLocaleString('id-ID')}</span>
                                         </div>
                                         <div className="flex justify-between items-center text-[10px] text-slate-400">
-                                          <span>Exp: <span className="text-rose-600">{line.expDate}</span></span>
+                                          <span>Exp: <span className="text-rose-600">{formatDateDdMmYyyy(line.expDate)}</span></span>
                                           <span>PBF: <span className="text-slate-600 font-semibold truncate max-w-[120px]">{displayPbf}</span></span>
                                         </div>
                                       </div>
@@ -2013,7 +2033,7 @@ export default function PenerimaanGudangView({
                                   <span>Petugas Penerima: <b className="text-slate-700">{rcp.gudangOfficer}</b></span>
                                   <span>Nama PBF: <b className="text-slate-700">{displayPbf}</b></span>
                                   <span>Total Diskon Faktur: <b className="text-amber-700 font-mono">Rp {displayDiscountTotal.toLocaleString('id-ID')}</b></span>
-                                  <span>Jatuh Tempo: <b className="text-slate-700 font-mono">{displayDueDate}</b></span>
+                                  <span>Jatuh Tempo: <b className="text-slate-700 font-mono">{formatDateDdMmYyyy(displayDueDate)}</b></span>
                                   <span>Status Pembayaran: <b className={displayPayStatus === 'Lunas' ? 'text-emerald-700' : 'text-rose-700'}>{displayPayStatus}</b></span>
                                   {rcp.verifiedByAPJ && <span>Diverifikasi Oleh: <b className="text-slate-700">{rcp.apjName}</b></span>}
                                 </div>
@@ -2084,12 +2104,11 @@ export default function PenerimaanGudangView({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Tanggal Terima</label>
-                  <input
-                    type="date"
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Tanggal Faktur / Terima (Tgl/Bln/Thn)</label>
+                  <DateInputDdMmYyyy
                     value={editDate}
-                    onChange={(e) => setEditDate(e.target.value)}
-                    className="w-full text-xs p-2 rounded-lg border border-slate-200 focus:ring-1 focus:ring-emerald-500"
+                    onChange={(val) => setEditDate(val)}
+                    className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white min-h-[44px]"
                     required
                   />
                 </div>
@@ -2118,12 +2137,11 @@ export default function PenerimaanGudangView({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-emerald-800 uppercase mb-1">Tanggal Jatuh Tempo</label>
-                  <input
-                    type="date"
+                  <label className="block text-[11px] font-bold text-emerald-800 uppercase mb-1">Tanggal Jatuh Tempo (Tgl/Bln/Thn)</label>
+                  <DateInputDdMmYyyy
                     value={editDueDate}
-                    onChange={(e) => setEditDueDate(e.target.value)}
-                    className="w-full text-xs p-2 rounded-lg border border-emerald-300 font-semibold"
+                    onChange={(val) => setEditDueDate(val)}
+                    className="w-full text-xs p-2 rounded-lg border border-emerald-300 font-semibold bg-white min-h-[44px]"
                   />
                 </div>
 
@@ -2191,7 +2209,7 @@ export default function PenerimaanGudangView({
                               <td className="p-2 pl-3 font-medium text-slate-800">{originalMed ? originalMed.name : 'Unknown'}</td>
                               <td className="p-2">
                                 <div className="font-mono text-slate-600">{it.batchNo}</div>
-                                <div className="text-[10px] text-rose-600">{it.expDate}</div>
+                                <div className="text-[10px] text-rose-600">{formatDateDdMmYyyy(it.expDate)}</div>
                               </td>
                               <td className="p-2 text-right font-bold text-slate-700">{it.quantity} pcs</td>
                               <td className="p-2 text-right font-mono text-slate-700">Rp {cost.toLocaleString('id-ID')}</td>
@@ -2357,12 +2375,11 @@ export default function PenerimaanGudangView({
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Kadaluarsa</label>
-                    <input
-                      type="date"
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Kadaluarsa (Tgl/Bln/Thn)</label>
+                    <DateInputDdMmYyyy
                       value={editExpDate}
-                      onChange={(e) => setEditExpDate(e.target.value)}
-                      className="w-full text-xs p-1.5 bg-white rounded-md border border-slate-200"
+                      onChange={(val) => setEditExpDate(val)}
+                      className="w-full text-xs p-1.5 bg-white rounded-md border border-slate-200 min-h-[40px]"
                     />
                   </div>
 

@@ -6,6 +6,8 @@
 import React, { useState, useMemo } from 'react';
 import { Medicine, StockStore, Ampra, Prescription, DailyUsage, Receipt, PosTransaction, FacilityMode, getDrugDefaultPrice } from '../types';
 import { AlertTriangle, Package, FileText, ClipboardList, TrendingUp, Calendar, Zap, Bell, CheckCircle, ArrowRightLeft, Truck, Database, Activity, ArrowDownLeft, ShoppingCart, Tag, CalendarClock, Building2, Wallet } from 'lucide-react';
+import DateInputDdMmYyyy from './DateInputDdMmYyyy';
+import { formatDateDdMmYyyy } from '../utils/dateFormat';
 
 interface DashboardViewProps {
   medicines: Medicine[];
@@ -278,25 +280,24 @@ export default function DashboardView({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <input
-            type="date"
+          <DateInputDdMmYyyy
             value={systemDate}
-            onChange={(e) => onSetSystemDate(e.target.value)}
-            className="border border-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 rounded px-3 py-1.5 text-sm font-medium bg-slate-50 text-slate-700"
+            onChange={(val) => onSetSystemDate(val)}
+            className="border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-medium bg-slate-50 text-slate-700 min-w-[185px] min-h-[42px]"
             id="system-date-picker"
           />
-          <span className="text-xs font-semibold px-2 py-1 bg-emerald-100 text-emerald-800 rounded">
-            Hari Ini
+          <span className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg ${isCommercial ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'}`}>
+            Hari Ini ({formatDateDdMmYyyy(systemDate)})
           </span>
         </div>
       </div>
 
       {/* SIFP Interconnected Ecosystem Flow Map */}
-      <div className={`bg-gradient-to-br ${isCommercial ? 'from-slate-900 via-indigo-950 to-slate-900 border-indigo-900/60' : 'from-slate-900 to-emerald-950 border-slate-800'} text-white rounded-2xl p-5 shadow-md border space-y-4`} id="sifp-ecosystem-pipeline">
+      <div className={`bg-gradient-to-br ${isCommercial ? 'from-[#1e1b4b] via-[#2e297a] to-[#17153b] border-indigo-900/60' : 'from-slate-900 to-emerald-950 border-slate-800'} text-white rounded-2xl p-5 shadow-md border space-y-4`} id="sifp-ecosystem-pipeline">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-white/10 pb-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${isCommercial ? 'bg-indigo-400' : 'bg-emerald-500'} animate-pulse`} />
+              <span className={`w-2.5 h-2.5 rounded-full ${isCommercial ? 'bg-sky-400' : 'bg-emerald-500'}`} />
               <h3 className="font-display font-bold text-sm tracking-wide text-white uppercase">
                 {isCommercial ? 'Alur Operasional Apotek Komersil (Tanpa Ampra Unit)' : 'Visual Alur Ekosistem SIFP Puskesmas Terintegrasi'}
               </h3>
@@ -307,28 +308,9 @@ export default function DashboardView({
                 : 'Peta interaktif aliran obat: Penerimaan \u2192 Penyimpanan \u2192 Distribusi (Ampra Unit) \u2192 Pelayanan \u2192 Audit'}
             </p>
           </div>
-          {onSwitchFacilityMode ? (
-            <div className="inline-flex items-center rounded-xl bg-white/10 p-0.5 border border-white/15 self-start">
-              <button
-                type="button"
-                onClick={() => onSwitchFacilityMode('puskesmas')}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${!isCommercial ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-200 hover:text-white'}`}
-              >
-                Farmasi Puskesmas
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchFacilityMode('apotek_komersil')}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${isCommercial ? 'bg-indigo-500 text-white shadow-xs' : 'text-slate-200 hover:text-white'}`}
-              >
-                Apotek Komersil
-              </button>
-            </div>
-          ) : (
-            <span className="text-[9px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 px-2 py-0.5 rounded font-mono uppercase font-bold self-start">
-              Status: Sinkron & Aktif
-            </span>
-          )}
+          <span className={`text-[10px] ${isCommercial ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'} border px-2.5 py-1 rounded-lg font-mono uppercase font-bold self-start`}>
+            {isCommercial ? 'SIM-APOTEK POS • Aktif' : 'SIFP Puskesmas • Aktif'}
+          </span>
         </div>
 
         {/* Horizontal Scrollable/Grid Pipeline */}
@@ -737,7 +719,7 @@ export default function DashboardView({
                           <p className="text-sm font-semibold text-slate-800">{item.medicine.name}</p>
                           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
                             <span>Batch: <span className="font-mono text-slate-700 font-medium">{item.batchNo}</span></span>
-                            <span>Exp: <span className="text-red-600 font-medium">{item.expDate}</span></span>
+                            <span>Exp: <span className="text-red-600 font-medium">{formatDateDdMmYyyy(item.expDate)}</span></span>
                             <span>Sumber: <span className="bg-slate-200/80 px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-700">{item.medicine.unit}</span></span>
                           </div>
                         </div>
@@ -774,7 +756,7 @@ export default function DashboardView({
                           <p className="text-sm font-semibold text-slate-800">{item.medicine.name}</p>
                           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
                             <span>Batch: <span className="font-mono text-slate-700 font-medium">{item.batchNo}</span></span>
-                            <span>Exp: <span className="text-amber-800 font-medium">{item.expDate}</span></span>
+                            <span>Exp: <span className="text-amber-800 font-medium">{formatDateDdMmYyyy(item.expDate)}</span></span>
                             <span>Unit: <span className="bg-slate-200/80 px-1.5 py-0.5 rounded text-[10px] text-slate-700">{item.medicine.unit}</span></span>
                           </div>
                         </div>
@@ -864,8 +846,8 @@ export default function DashboardView({
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                            <span>Tgl Terima: <strong className="text-slate-800">{item.receipt.date}</strong></span>
-                            <span>Jatuh Tempo: <strong className="text-rose-700">{item.dueDate}</strong></span>
+                            <span>Tgl Terima: <strong className="text-slate-800">{formatDateDdMmYyyy(item.receipt.date)}</strong></span>
+                            <span>Jatuh Tempo: <strong className="text-rose-700">{formatDateDdMmYyyy(item.dueDate)}</strong></span>
                           </div>
                         </div>
                         <div className="text-right">
@@ -928,8 +910,8 @@ export default function DashboardView({
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                            <span>Tgl Terima: <strong className="text-slate-800">{item.receipt.date}</strong></span>
-                            <span>Jatuh Tempo: <strong className="text-amber-800">{item.dueDate}</strong></span>
+                            <span>Tgl Terima: <strong className="text-slate-800">{formatDateDdMmYyyy(item.receipt.date)}</strong></span>
+                            <span>Jatuh Tempo: <strong className="text-amber-800">{formatDateDdMmYyyy(item.dueDate)}</strong></span>
                           </div>
                         </div>
                         <div className="text-right">
@@ -1072,7 +1054,7 @@ export default function DashboardView({
           {/* Quick Stats overview of Active Patient Care */}
           <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4" id="recent-prescription-stats">
             <h3 className="font-semibold text-slate-800 font-display text-sm flex items-center gap-2">
-              <FileText className="w-4.5 h-4.5 text-blue-500" /> Pelayanan Resep Farmasi ({systemDate})
+              <FileText className="w-4.5 h-4.5 text-blue-500" /> Pelayanan Resep Farmasi ({formatDateDdMmYyyy(systemDate)})
             </h3>
             
             <div className="grid grid-cols-2 gap-4 text-center">

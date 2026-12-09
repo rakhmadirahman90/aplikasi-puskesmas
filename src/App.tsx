@@ -267,7 +267,8 @@ export default function App() {
 
   useEffect(() => {
     document.title = displayHeaderTitle;
-  }, [displayHeaderTitle]);
+    document.documentElement.setAttribute('data-facility-mode', facilityMode);
+  }, [displayHeaderTitle, facilityMode]);
 
   const handleToggleFacilityMode = async (mode: 'puskesmas' | 'apotek_komersil') => {
     try {
@@ -1046,136 +1047,496 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-[100dvh] h-[100dvh] flex flex-col font-sans bg-[#f4f7f6] text-slate-900 overflow-hidden relative" id="main-app">
+    <div
+      data-facility-mode={facilityMode}
+      className={`min-h-[100dvh] h-[100dvh] flex flex-col font-sans text-slate-900 overflow-hidden relative ${
+        isCommercialMode ? 'bg-[#f4f6fb]' : 'bg-[#f3f8f6]'
+      }`}
+      id="main-app"
+    >
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        <div className="absolute -top-48 -right-40 h-[34rem] w-[34rem] rounded-full bg-emerald-500/10 blur-3xl" />
-        <div className="absolute -bottom-56 -left-40 h-[30rem] w-[30rem] rounded-full bg-cyan-500/10 blur-3xl" />
+        <div
+          className={`absolute -top-48 -right-40 h-[34rem] w-[34rem] rounded-full blur-3xl ${
+            isCommercialMode ? 'bg-indigo-500/10' : 'bg-emerald-500/10'
+          }`}
+        />
+        <div
+          className={`absolute -bottom-56 -left-40 h-[30rem] w-[30rem] rounded-full blur-3xl ${
+            isCommercialMode ? 'bg-sky-500/10' : 'bg-cyan-500/10'
+          }`}
+        />
         <div className="absolute inset-0 opacity-[0.025] futuristic-grid" />
       </div>
-      <header className="relative z-40 shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur-xl shadow-sm">
+      <header
+        className={`relative z-40 shrink-0 border-b backdrop-blur-xl shadow-xs ${
+          isCommercialMode
+            ? 'border-indigo-100 bg-white/95'
+            : 'border-emerald-100/80 bg-white/95'
+        }`}
+      >
         <div className="h-16 px-3 sm:px-5 lg:px-7 flex items-center gap-3">
-          <button type="button" onClick={() => setSidebarCollapsed(v => !v)} className="hidden md:inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 transition" aria-label={sidebarCollapsed ? 'Buka sidebar' : 'Ciutkan sidebar'}>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(v => !v)}
+            className={`hidden md:inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition focus-visible:outline-none focus-visible:ring-2 ${
+              isCommercialMode
+                ? 'hover:text-indigo-700 hover:bg-indigo-50 focus-visible:ring-indigo-400/70'
+                : 'hover:text-emerald-700 hover:bg-emerald-50 focus-visible:ring-emerald-400/70'
+            }`}
+            aria-label={sidebarCollapsed ? 'Buka sidebar' : 'Ciutkan sidebar'}
+          >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
-          <button type="button" onClick={() => setMobileNavOpen(v => !v)} className="md:hidden inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70" aria-label="Buka navigasi">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(v => !v)}
+            className={`md:hidden inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 focus-visible:outline-none focus-visible:ring-2 ${
+              isCommercialMode
+                ? 'hover:text-indigo-700 focus-visible:ring-indigo-400/70'
+                : 'hover:text-emerald-700 focus-visible:ring-emerald-400/70'
+            }`}
+            aria-label="Buka navigasi"
+          >
             <Menu className="w-5 h-5" />
           </button>
           <div className="flex items-center gap-3 min-w-0">
-            <div className="relative h-10 w-10 shrink-0 rounded-xl bg-gradient-to-br from-emerald-400 via-emerald-500 to-cyan-500 p-px shadow-lg shadow-emerald-500/20">
-              <div className="h-full w-full rounded-[11px] bg-emerald-700 flex items-center justify-center"><HeartPulse className="w-5 h-5 text-white" /></div>
-              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-white animate-pulse" />
+            <div
+              className={`relative h-10 w-10 shrink-0 rounded-xl p-px shadow-md ${
+                isCommercialMode
+                  ? 'bg-gradient-to-br from-indigo-500 via-indigo-600 to-sky-500 shadow-indigo-500/20'
+                  : 'bg-gradient-to-br from-emerald-400 via-emerald-500 to-cyan-500 shadow-emerald-500/20'
+              }`}
+            >
+              <div
+                className={`h-full w-full rounded-[11px] flex items-center justify-center ${
+                  isCommercialMode ? 'bg-indigo-700' : 'bg-emerald-700'
+                }`}
+              >
+                <HeartPulse className="w-5 h-5 text-white" />
+              </div>
+              <span
+                className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white animate-pulse ${
+                  isCommercialMode ? 'bg-sky-400' : 'bg-emerald-400'
+                }`}
+              />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2"><h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">{displayHeaderTitle}</h1><span className="hidden sm:inline-flex rounded-md border border-emerald-400/20 bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-emerald-300">LIVE</span></div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">
+                  {displayHeaderTitle}
+                </h1>
+                <span
+                  className={`hidden sm:inline-flex rounded-md border px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider ${
+                    isCommercialMode
+                      ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {isCommercialMode ? 'APOTEK POS' : 'PKM LIVE'}
+                </span>
+              </div>
               <p className="hidden sm:block text-[10px] text-slate-500 truncate">{displayHeaderSubtitle}</p>
             </div>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <div className="hidden lg:flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-3 h-10"><Search className="w-3.5 h-3.5 text-slate-500" /><span className="text-[10px] text-slate-500">Ruang kerja aktif</span><kbd className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-slate-500">{isCommercialMode ? 'SIM-APOTEK' : 'SIFP'}</kbd></div>
-            <div className="hidden sm:flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-3 h-10"><Calendar className="w-3.5 h-3.5 text-emerald-300" /><span className="text-[10px] font-mono font-semibold text-slate-300">{currentTime.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></div>
-            <div className="hidden md:flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-2.5 h-10"><div className="h-7 w-7 rounded-lg bg-gradient-to-br from-emerald-400/20 to-cyan-400/20 border border-emerald-300/20 flex items-center justify-center"><CircleUserRound className="w-4 h-4 text-emerald-300" /></div><div className="leading-tight max-w-32"><span className="block text-[10px] font-semibold text-white truncate">{userName}</span><span className="block text-[8px] uppercase tracking-wider text-emerald-300 truncate">{roleLabel}</span></div></div>
-            <button onClick={handleLogout} type="button" title="Keluar" className="h-10 w-10 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60 transition" aria-label="Keluar dari aplikasi"><LogOut className="w-4 h-4" /></button>
+            <div className="hidden lg:flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-3 h-10">
+              <Search className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-[10px] font-medium text-slate-500">Ruang kerja</span>
+              <kbd
+                className={`rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                  isCommercialMode
+                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {isCommercialMode ? 'SIM-APOTEK' : 'SIFP-PKM'}
+              </kbd>
+            </div>
+            <div className="hidden sm:flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-3 h-10">
+              <Calendar className={`w-3.5 h-3.5 ${isCommercialMode ? 'text-indigo-600' : 'text-emerald-600'}`} />
+              <span className="text-[10px] font-mono font-bold text-slate-700">
+                {currentTime.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </span>
+            </div>
+            <div className="hidden md:flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 h-10">
+              <div
+                className={`h-7 w-7 rounded-lg border flex items-center justify-center ${
+                  isCommercialMode
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                }`}
+              >
+                <CircleUserRound className="w-4 h-4" />
+              </div>
+              <div className="leading-tight max-w-36">
+                <span className="block text-[10px] font-bold text-slate-800 truncate">{userName}</span>
+                <span
+                  className={`block text-[8px] font-bold uppercase tracking-wider truncate ${
+                    isCommercialMode ? 'text-indigo-600' : 'text-emerald-700'
+                  }`}
+                >
+                  {roleLabel}
+                </span>
+              </div>
+            </div>
+            <button
+              onClick={handleLogout}
+              type="button"
+              title="Keluar"
+              className="h-10 w-10 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60 transition"
+              aria-label="Keluar dari aplikasi"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
-        <div className="min-h-10 py-1.5 border-t border-slate-100 px-3 sm:px-6 lg:px-7 flex flex-wrap items-center justify-between gap-2 text-[10px] bg-slate-50/90">
+        <div
+          className={`min-h-9 py-1.5 border-t px-3 sm:px-6 lg:px-7 flex flex-wrap items-center justify-between gap-2 text-[10px] ${
+            isCommercialMode
+              ? 'border-indigo-100/80 bg-indigo-50/50'
+              : 'border-emerald-100/80 bg-emerald-50/40'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <span className="text-slate-500 font-semibold">{isCommercialMode ? 'APOTEK POS' : 'SIFP'}</span>
+            <span className="text-slate-500 font-semibold">{isCommercialMode ? 'APOTEK POS' : 'FARMASI PKM'}</span>
             <ChevronRight className="w-3 h-3 text-slate-300" />
-            <span className="font-semibold text-emerald-700">{activeNavItem?.label || 'Dashboard'}</span>
+            <span className={`font-bold ${isCommercialMode ? 'text-indigo-700' : 'text-emerald-700'}`}>
+              {activeNavItem?.label || 'Dashboard'}
+            </span>
           </div>
-          <div className="flex items-center gap-2 ml-auto">
-            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs" role="group" aria-label="Pilih Mode Sasaran Aplikasi">
-              <button
-                type="button"
-                onClick={() => handleToggleFacilityMode('puskesmas')}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition-all ${
-                  !isCommercialMode
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          <div className="flex items-center gap-3 ml-auto">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-[10px] font-bold ${
+                isCommercialMode
+                  ? 'border-indigo-200 bg-white text-indigo-700'
+                  : 'border-emerald-200 bg-white text-emerald-700'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isCommercialMode ? 'bg-indigo-500' : 'bg-emerald-500'
                 }`}
-                title="Mode Farmasi Puskesmas (Termasuk Distribusi Ampra Unit & Pemakaian Pustu)"
-              >
-                🏥 Farmasi Puskesmas
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleFacilityMode('apotek_komersil')}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition-all ${
-                  isCommercialMode
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                }`}
-                title="Mode Apotek Komersil (Tanpa Ampra Unit: Fokus Penerimaan + Margin Item, Penjualan & Laporan)"
-              >
-                🏪 Apotek Komersil
-              </button>
-            </div>
+              />
+              {isCommercialMode ? 'Mode Login: Apotek Komersil' : 'Mode Login: Farmasi Puskesmas'}
+            </span>
             <span className="hidden lg:inline-flex items-center gap-1.5 text-slate-600">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span
+                className={`h-1.5 w-1.5 rounded-full animate-pulse ${
+                  isCommercialMode ? 'bg-indigo-500' : 'bg-emerald-500'
+                }`}
+              />
               Data real-time
             </span>
           </div>
         </div>
       </header>
       <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden" id="app-workspace">
-        <aside className={`hidden md:flex shrink-0 flex-col border-r border-teal-700/70 bg-[#116b63] text-white shadow-xl transition-[width] duration-300 ${sidebarCollapsed ? 'w-[76px]' : 'w-[270px]'}`}>
+        <aside
+          className={`hidden md:flex shrink-0 flex-col border-r text-white shadow-xl transition-[width] duration-300 ${
+            isCommercialMode
+              ? 'border-indigo-900/70 bg-gradient-to-b from-[#1e1b4b] via-[#282466] to-[#151336]'
+              : 'border-teal-700/70 bg-gradient-to-b from-[#116b63] to-[#0b4f49]'
+          } ${sidebarCollapsed ? 'w-[76px]' : 'w-[270px]'}`}
+        >
           <div className="flex-1 overflow-y-auto px-3 py-4">
             {!sidebarCollapsed && (
-              <div className="mb-4 border-b border-teal-400/25 px-3 pb-4">
+              <div
+                className={`mb-4 border-b px-3 pb-4 ${
+                  isCommercialMode ? 'border-indigo-400/25' : 'border-teal-400/25'
+                }`}
+              >
                 <div className="flex items-center gap-2 text-base font-black tracking-[0.08em] text-white">
-                  <HeartPulse className="h-6 w-6 text-teal-200" />
-                  {isCommercialMode ? 'SIM-APOTEK' : 'SIMF APP'}
+                  <HeartPulse className={`h-6 w-6 ${isCommercialMode ? 'text-indigo-200' : 'text-teal-200'}`} />
+                  {isCommercialMode ? 'SIM-APOTEK' : 'SIMF PKM'}
                 </div>
-                <p className="mt-1 pl-8 text-xs font-medium text-teal-200">
+                <p className={`mt-1 pl-8 text-xs font-medium ${isCommercialMode ? 'text-indigo-200' : 'text-teal-200'}`}>
                   {isCommercialMode ? 'Apotek Komersil & POS' : 'Puskesmas Terpadu'}
                 </p>
                 <div className="mt-2.5 pl-8">
-                  <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider ${isCommercialMode ? 'bg-indigo-500/30 text-indigo-100 border border-indigo-300/30' : 'bg-emerald-500/30 text-emerald-100 border border-emerald-300/30'}`}>
-                    {isCommercialMode ? 'Tanpa Ampra Unit' : 'Mode Puskesmas & Unit'}
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider ${
+                      isCommercialMode
+                        ? 'bg-indigo-500/30 text-indigo-100 border border-indigo-300/30'
+                        : 'bg-emerald-500/30 text-emerald-100 border border-emerald-300/30'
+                    }`}
+                  >
+                    {isCommercialMode ? 'Stok & Kasir Apotek' : 'Puskesmas & Sub-Unit'}
                   </span>
                 </div>
               </div>
             )}
             <nav className="space-y-1" aria-label="Navigasi utama">
               {visibleNavItems.map((item, index) => {
-                const Icon = item.icon; const active = activeTab === item.id;
+                const Icon = item.icon;
+                const active = activeTab === item.id;
                 const sectionChanged = index === 0 || visibleNavItems[index - 1].section !== item.section;
-                return <React.Fragment key={item.id}>
-                  {!sidebarCollapsed && sectionChanged && <div className="px-3 pb-1 pt-4 text-[10px] font-black uppercase tracking-[0.15em] text-teal-300">{item.section}</div>}
-                  <button type="button" onClick={() => navigateToTab(item.id)} title={sidebarCollapsed ? item.label : undefined} className={`group relative w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} rounded-xl px-3 py-2.5 text-left text-[12px] font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-200 ${active ? 'bg-[#0b554f] text-white shadow-md ring-1 ring-teal-400/20' : 'text-teal-50 hover:bg-teal-700/70 hover:text-white'}`}>
-                    {active && <span className="absolute inset-y-2 left-0 w-1 rounded-r-full bg-teal-300" />}
-                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${active ? 'text-teal-200' : 'text-teal-300 group-hover:text-teal-100'}`}><Icon className="h-5 w-5" /></span>
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                  </button>
-                </React.Fragment>;
+                return (
+                  <React.Fragment key={item.id}>
+                    {!sidebarCollapsed && sectionChanged && (
+                      <div
+                        className={`px-3 pb-1 pt-4 text-[10px] font-black uppercase tracking-[0.15em] ${
+                          isCommercialMode ? 'text-indigo-300' : 'text-teal-300'
+                        }`}
+                      >
+                        {item.section}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab(item.id)}
+                      title={sidebarCollapsed ? item.label : undefined}
+                      className={`group relative w-full flex items-center ${
+                        sidebarCollapsed ? 'justify-center' : 'gap-3'
+                      } rounded-xl px-3 py-2.5 text-left text-[12px] font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 ${
+                        isCommercialMode
+                          ? active
+                            ? 'bg-indigo-600/90 text-white shadow-md ring-1 ring-indigo-300/30 focus-visible:ring-indigo-200'
+                            : 'text-indigo-100 hover:bg-indigo-800/70 hover:text-white focus-visible:ring-indigo-200'
+                          : active
+                            ? 'bg-[#0b554f] text-white shadow-md ring-1 ring-teal-400/20 focus-visible:ring-teal-200'
+                            : 'text-teal-50 hover:bg-teal-700/70 hover:text-white focus-visible:ring-teal-200'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          className={`absolute inset-y-2 left-0 w-1 rounded-r-full ${
+                            isCommercialMode ? 'bg-sky-300' : 'bg-teal-300'
+                          }`}
+                        />
+                      )}
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                          isCommercialMode
+                            ? active
+                              ? 'text-white'
+                              : 'text-indigo-300 group-hover:text-indigo-100'
+                            : active
+                              ? 'text-teal-200'
+                              : 'text-teal-300 group-hover:text-teal-100'
+                        }`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </button>
+                  </React.Fragment>
+                );
               })}
             </nav>
           </div>
-          {!sidebarCollapsed && <div className="border-t border-teal-400/20 bg-[#0d5d56] p-3"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-full bg-teal-200 font-black text-teal-800">{userName.slice(0,2).toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-bold text-white">{userName}</p><p className="truncate text-[10px] text-teal-200">{roleLabel} • {isCommercialMode ? 'Apotek Komersil' : 'Puskesmas'}</p></div></div></div>}
-        </aside>
-        {mobileNavOpen && <div className="md:hidden fixed inset-0 z-[80] bg-slate-950/45 backdrop-blur-[3px] p-2.5" onClick={() => setMobileNavOpen(false)}>
-          <aside className="flex h-[calc(100dvh-1.25rem)] w-[88%] max-w-[340px] flex-col overflow-hidden rounded-[28px] border border-white/15 bg-[#0c625a] text-white shadow-[0_24px_70px_rgba(2,44,40,.38)]" onClick={e => e.stopPropagation()}>
-            <div className="shrink-0 border-b border-white/10 bg-gradient-to-br from-[#0f766e] to-[#0b5b54] px-4 pb-4 pt-4">
-              <div className="flex items-center justify-between">
-                <div className="flex min-w-0 items-center gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/12 ring-1 ring-white/15"><HeartPulse className="h-6 w-6 text-emerald-200"/></div><div className="min-w-0"><p className="truncate text-[15px] font-black text-white">{isCommercialMode ? 'SIM Apotek Komersil' : 'SIMF Puskesmas'}</p><p className="truncate text-[10px] font-semibold text-teal-100">{isCommercialMode ? 'Penerimaan • Penjualan • Laporan' : `Farmasi terpadu • ${roleLabel}`}</p></div></div>
-                <button type="button" onClick={() => setMobileNavOpen(false)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-white ring-1 ring-white/15 active:scale-95" aria-label="Tutup navigasi"><X className="h-5 w-5"/></button>
+          {!sidebarCollapsed && (
+            <div
+              className={`border-t p-3 ${
+                isCommercialMode
+                  ? 'border-indigo-400/20 bg-[#151336]'
+                  : 'border-teal-400/20 bg-[#0d5d56]'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className={`flex h-10 w-10 items-center justify-center rounded-full font-black ${
+                    isCommercialMode ? 'bg-indigo-200 text-indigo-900' : 'bg-teal-200 text-teal-800'
+                  }`}
+                >
+                  {userName.slice(0, 2).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-white">{userName}</p>
+                  <p className={`truncate text-[10px] ${isCommercialMode ? 'text-indigo-200' : 'text-teal-200'}`}>
+                    {roleLabel} • {isCommercialMode ? 'Apotek Komersil' : 'Puskesmas'}
+                  </p>
+                </div>
               </div>
-              <div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#094f49]/65 p-3 ring-1 ring-white/10"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 font-black text-emerald-800">{userName.slice(0,2).toUpperCase()}</div><div className="min-w-0 flex-1"><p className="truncate text-xs font-bold text-white">{userName}</p><p className="truncate text-[10px] text-teal-100">{roleLabel} • {isCommercialMode ? 'Apotek Komersil' : 'Puskesmas'}</p></div><span className="h-2.5 w-2.5 rounded-full bg-emerald-300 ring-4 ring-emerald-300/15"/></div>
             </div>
-            <nav className="mobile-app-drawer flex-1 overflow-y-auto overscroll-contain px-3 py-2.5" aria-label="Navigasi mobile">{visibleNavItems.map((item,index) => { const Icon=item.icon; const active=activeTab===item.id; const sectionChanged=index===0||visibleNavItems[index-1].section!==item.section; return <React.Fragment key={item.id}>{sectionChanged&&<div className="px-2 pb-1.5 pt-3 text-[9px] font-black uppercase tracking-[0.18em] text-teal-200/90">{item.section}</div>}<button type="button" onClick={() => navigateToTab(item.id)} className={`relative mb-1 flex min-h-[46px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left text-[12px] font-semibold transition-all active:scale-[.985] ${active?'bg-white text-[#0b554f] shadow-[0_8px_22px_rgba(3,50,46,.18)]':'text-teal-50 hover:bg-white/10'}`}><span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${active?'bg-emerald-50 text-emerald-700':'bg-white/8 text-teal-200'}`}><Icon className="h-[19px] w-[19px]"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span>{active&&<span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"/>}</button></React.Fragment>; })}</nav>
-            <div className="shrink-0 border-t border-white/10 bg-[#0a574f] p-3"><button type="button" onClick={() => setMobileNavOpen(false)} className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 text-xs font-bold text-white ring-1 ring-white/10 active:scale-[.985]"><X className="h-4 w-4"/>Tutup Menu</button></div>
-          </aside></div>}
-        <section className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain bg-[#f0fdf4]" id="scrollable-content-area">
+          )}
+        </aside>
+        {mobileNavOpen && (
+          <div
+            className="md:hidden fixed inset-0 z-[80] bg-slate-950/45 backdrop-blur-[3px] p-2.5"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <aside
+              className={`flex h-[calc(100dvh-1.25rem)] w-[88%] max-w-[340px] flex-col overflow-hidden rounded-[28px] border border-white/15 text-white shadow-[0_24px_70px_rgba(15,23,42,.42)] ${
+                isCommercialMode ? 'bg-[#1e1b4b]' : 'bg-[#0c625a]'
+              }`}
+              onClick={e => e.stopPropagation()}
+            >
+              <div
+                className={`shrink-0 border-b border-white/10 px-4 pb-4 pt-4 bg-gradient-to-br ${
+                  isCommercialMode ? 'from-[#312e81] to-[#1e1b4b]' : 'from-[#0f766e] to-[#0b5b54]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/12 ring-1 ring-white/15">
+                      <HeartPulse className={`h-6 w-6 ${isCommercialMode ? 'text-indigo-200' : 'text-emerald-200'}`} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-[15px] font-black text-white">
+                        {isCommercialMode ? 'SIM Apotek Komersil' : 'SIMF Puskesmas'}
+                      </p>
+                      <p className={`truncate text-[10px] font-semibold ${isCommercialMode ? 'text-indigo-100' : 'text-teal-100'}`}>
+                        {isCommercialMode ? 'Penerimaan • Penjualan • Laporan' : `Farmasi terpadu • ${roleLabel}`}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-white ring-1 ring-white/15 active:scale-95"
+                    aria-label="Tutup navigasi"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+                <div
+                  className={`mt-4 flex items-center gap-3 rounded-2xl p-3 ring-1 ring-white/10 ${
+                    isCommercialMode ? 'bg-[#151336]/75' : 'bg-[#094f49]/65'
+                  }`}
+                >
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full font-black ${
+                      isCommercialMode ? 'bg-indigo-100 text-indigo-900' : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {userName.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-white">{userName}</p>
+                    <p className={`truncate text-[10px] ${isCommercialMode ? 'text-indigo-100' : 'text-teal-100'}`}>
+                      {roleLabel} • {isCommercialMode ? 'Apotek Komersil' : 'Puskesmas'}
+                    </p>
+                  </div>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ring-4 ${
+                      isCommercialMode
+                        ? 'bg-sky-300 ring-sky-300/15'
+                        : 'bg-emerald-300 ring-emerald-300/15'
+                    }`}
+                  />
+                </div>
+              </div>
+              <nav className="mobile-app-drawer flex-1 overflow-y-auto overscroll-contain px-3 py-2.5" aria-label="Navigasi mobile">
+                {visibleNavItems.map((item, index) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  const sectionChanged = index === 0 || visibleNavItems[index - 1].section !== item.section;
+                  return (
+                    <React.Fragment key={item.id}>
+                      {sectionChanged && (
+                        <div
+                          className={`px-2 pb-1.5 pt-3 text-[9px] font-black uppercase tracking-[0.18em] ${
+                            isCommercialMode ? 'text-indigo-200/90' : 'text-teal-200/90'
+                          }`}
+                        >
+                          {item.section}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab(item.id)}
+                        className={`relative mb-1 flex min-h-[46px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left text-[12px] font-semibold transition-all active:scale-[.985] ${
+                          active
+                            ? isCommercialMode
+                              ? 'bg-white text-indigo-950 shadow-[0_8px_22px_rgba(15,23,42,.24)]'
+                              : 'bg-white text-[#0b554f] shadow-[0_8px_22px_rgba(3,50,46,.18)]'
+                            : isCommercialMode
+                              ? 'text-indigo-50 hover:bg-white/10'
+                              : 'text-teal-50 hover:bg-white/10'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                            active
+                              ? isCommercialMode
+                                ? 'bg-indigo-50 text-indigo-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                              : isCommercialMode
+                                ? 'bg-white/8 text-indigo-200'
+                                : 'bg-white/8 text-teal-200'
+                          }`}
+                        >
+                          <Icon className="h-[19px] w-[19px]" />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {active && (
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              isCommercialMode ? 'bg-indigo-600' : 'bg-emerald-500'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </nav>
+              <div
+                className={`shrink-0 border-t border-white/10 p-3 ${
+                  isCommercialMode ? 'bg-[#151336]' : 'bg-[#0a574f]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 text-xs font-bold text-white ring-1 ring-white/10 active:scale-[.985]"
+                >
+                  <X className="h-4 w-4" />
+                  Tutup Menu
+                </button>
+              </div>
+            </aside>
+          </div>
+        )}
+        <section
+          className={`flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain ${
+            isCommercialMode ? 'bg-[#f4f6fb]' : 'bg-[#f0fdf4]'
+          }`}
+          id="scrollable-content-area"
+        >
           <div className="mx-auto w-full max-w-[1600px] px-3 sm:px-5 lg:px-7 py-4 sm:py-6">
-            <div className="mb-4 flex items-center justify-between gap-3"><div className="min-w-0"><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,.65)]" /><span className="text-[9px] font-mono uppercase tracking-[0.2em] text-slate-400">Modul aktif • {isCommercialMode ? 'Mode Apotek Komersil' : 'Mode Farmasi Puskesmas'}</span></div><h2 className="mt-1 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 break-words">{activeNavItem?.label || 'Dashboard'}</h2></div><div className="hidden sm:flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><CircleUserRound className="w-3.5 h-3.5 text-emerald-600" /><span className="text-[10px] font-semibold text-slate-600">{roleLabel}</span></div></div>
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      isCommercialMode
+                        ? 'bg-indigo-600 shadow-[0_0_10px_rgba(79,70,229,.65)]'
+                        : 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,.65)]'
+                    }`}
+                  />
+                  <span className="text-[9px] font-mono uppercase tracking-[0.2em] text-slate-400">
+                    Modul aktif • {isCommercialMode ? 'Mode Apotek Komersil' : 'Mode Farmasi Puskesmas'}
+                  </span>
+                </div>
+                <h2 className="mt-1 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 break-words">
+                  {activeNavItem?.label || 'Dashboard'}
+                </h2>
+              </div>
+              <div className="hidden sm:flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
+                <CircleUserRound className={`w-3.5 h-3.5 ${isCommercialMode ? 'text-indigo-600' : 'text-emerald-600'}`} />
+                <span className="text-[10px] font-semibold text-slate-600">{roleLabel}</span>
+              </div>
+            </div>
             <main className="min-w-0 w-full pb-20 space-y-6" id="main-content-pane">
           <ModuleErrorBoundary key={activeTab} moduleName={activeNavItem?.label || activeTab} onError={(message)=>addNotification('error',message)} onRetry={()=>window.location.reload()} onHome={()=>setActiveTab('dashboard')}>
-          <div className="mb-3 rounded-xl border border-emerald-100 bg-white px-3 py-2 text-[10px] text-slate-500 shadow-sm flex flex-wrap items-center justify-between gap-2" id="module-render-status">
+          <div
+            className={`mb-3 rounded-xl border bg-white px-3 py-2 text-[10px] text-slate-500 shadow-sm flex flex-wrap items-center justify-between gap-2 ${
+              isCommercialMode ? 'border-indigo-100' : 'border-emerald-100'
+            }`}
+            id="module-render-status"
+          >
             <div>
-              <span className="font-bold text-emerald-700">Modul aktif:</span> {activeNavItem?.label || activeTab} <span className="mx-1">•</span> <span>{activeRole.toUpperCase()}</span>
+              <span className={`font-bold ${isCommercialMode ? 'text-indigo-700' : 'text-emerald-700'}`}>Modul aktif:</span>{' '}
+              {activeNavItem?.label || activeTab} <span className="mx-1">•</span> <span>{activeRole.toUpperCase()}</span>
             </div>
             <div className="text-[10px] font-semibold text-slate-600">
-              Sasaran Aktif: <span className={isCommercialMode ? 'font-extrabold text-indigo-700' : 'font-extrabold text-emerald-700'}>{isCommercialMode ? 'Apotek Komersil (Margin Item, Kasir, Opname Tanpa Tutup Toko & Omzet Bulanan)' : 'Farmasi Puskesmas (Tanpa Penjualan • Akumulasi e-Puskesmas & Ampra Unit)'}</span>
+              Sasaran Aktif:{' '}
+              <span className={isCommercialMode ? 'font-extrabold text-indigo-700' : 'font-extrabold text-emerald-700'}>
+                {isCommercialMode
+                  ? 'Apotek Komersil (Margin Item, Kasir, Opname Tanpa Tutup Toko & Omzet Bulanan)'
+                  : 'Farmasi Puskesmas (Tanpa Penjualan • Akumulasi e-Puskesmas & Ampra Unit)'}
+              </span>
             </div>
           </div>
           
@@ -1377,8 +1738,34 @@ export default function App() {
 
       <nav className="md:hidden relative z-40 shrink-0 border-t border-slate-200/80 bg-white/95 px-3 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom))] shadow-[0_-8px_28px_rgba(15,23,42,.08)] backdrop-blur-xl" aria-label="Navigasi mobile">
         <div className="mx-auto grid max-w-md grid-cols-2 gap-2">
-          <button type="button" onClick={() => navigateToTab('dashboard')} className={`h-12 rounded-2xl flex items-center justify-center gap-2 text-[12px] font-bold transition-all active:scale-[.98] ${activeTab==='dashboard' ? 'bg-[#0f625b] text-white shadow-md' : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200'}`}><LayoutDashboard className="w-5 h-5"/><span>Dashboard</span></button>
-          <button type="button" onClick={() => setMobileNavOpen(true)} className={`h-12 rounded-2xl flex items-center justify-center gap-2 text-[12px] font-bold transition-all active:scale-[.98] ${mobileMoreActive ? 'bg-[#0f625b] text-white shadow-md' : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200'}`}><Menu className="w-5 h-5"/><span className="truncate">{mobileMoreActive ? (activeNavItem?.short || 'Menu') : 'Semua Menu'}</span></button>
+          <button
+            type="button"
+            onClick={() => navigateToTab('dashboard')}
+            className={`h-12 rounded-2xl flex items-center justify-center gap-2 text-[12px] font-bold transition-all active:scale-[.98] ${
+              activeTab === 'dashboard'
+                ? isCommercialMode
+                  ? 'bg-[#312e81] text-white shadow-md'
+                  : 'bg-[#0f625b] text-white shadow-md'
+                : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200'
+            }`}
+          >
+            <LayoutDashboard className="w-5 h-5" />
+            <span>Dashboard</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className={`h-12 rounded-2xl flex items-center justify-center gap-2 text-[12px] font-bold transition-all active:scale-[.98] ${
+              mobileMoreActive
+                ? isCommercialMode
+                  ? 'bg-[#312e81] text-white shadow-md'
+                  : 'bg-[#0f625b] text-white shadow-md'
+                : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200'
+            }`}
+          >
+            <Menu className="w-5 h-5" />
+            <span className="truncate">{mobileMoreActive ? (activeNavItem?.short || 'Menu') : 'Semua Menu'}</span>
+          </button>
         </div>
       </nav>
 

@@ -142,7 +142,7 @@ export default function LoginView({ usersStore, onLogin, facilityMode = 'puskesm
   };
 
   return (
-    <main className="sifp-login min-h-[100dvh]">
+    <main data-facility-mode={facilityMode} className="sifp-login min-h-[100dvh]">
       <section className="sifp-login-brand">
         <div className="sifp-login-brand-inner">
           <div className="sifp-agency-mark">
