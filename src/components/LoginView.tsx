@@ -31,7 +31,17 @@ export default function LoginView({ usersStore, onLogin, facilityMode = 'puskesm
     void (async () => {
       const identifier = username.trim().toLowerCase();
       const plainUsername = identifier.includes('@') ? identifier.split('@')[0] : identifier;
-      const normalizedUsername = plainUsername === 'apj' ? 'apoteker' : plainUsername;
+      const normalizedUsername =
+        plainUsername === 'asmawati' || plainUsername === 'apj_apotek'
+          ? 'apj'
+          : plainUsername === 'pegawai' ||
+            plainUsername === 'pegawai_1' ||
+            plainUsername === 'pegawai_apotek_1' ||
+            plainUsername === 'pegawaiapotek1' ||
+            plainUsername === 'kasir1' ||
+            plainUsername === 'kasir'
+          ? 'pegawai1'
+          : plainUsername;
       const cleanPassword = password.trim();
       const cleanPasswordLower = cleanPassword.toLowerCase();
 
@@ -45,6 +55,9 @@ export default function LoginView({ usersStore, onLogin, facilityMode = 'puskesm
         `${plainUsername}123456`,
         plainUsername,
         normalizedUsername,
+        'apj123',
+        'pegawai123',
+        'pegawai1',
         'admin123',
         'admin12345',
         'admin123456',
@@ -298,25 +311,120 @@ export default function LoginView({ usersStore, onLogin, facilityMode = 'puskesm
           )}
           <div className="sifp-login-heading">
             <span className="sifp-login-icon"><ShieldCheck/></span>
-            <div><h2>Selamat Datang</h2><p>Masuk menggunakan akun yang telah diberikan administrator.</p></div>
+            <div><h2>Selamat Datang</h2><p>Pilih akun siap pakai di bawah atau ketik username & password sesuai kewenangan.</p></div>
+          </div>
+
+          <div className="mb-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                Akun Siap Pakai (Klik untuk Isi / Login):
+              </span>
+              <span className="text-[10px] font-semibold text-slate-500">1 Akun = 1 Kewenangan</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div
+                onClick={() => {
+                  setUsername('apj');
+                  setPassword('123456');
+                  setError('');
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    setUsername('apj');
+                    setPassword('123456');
+                    setError('');
+                  }
+                }}
+                className={`cursor-pointer rounded-xl border p-2.5 text-left transition-all ${
+                  username.trim().toLowerCase() === 'apj'
+                    ? isCommercialMode
+                      ? 'border-indigo-600 bg-indigo-50/90 ring-2 ring-indigo-500/20'
+                      : 'border-emerald-600 bg-emerald-50/90 ring-2 ring-emerald-500/20'
+                    : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100/80'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-extrabold text-slate-900">1. Akun APJ</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                      isCommercialMode ? 'bg-indigo-600 text-white' : 'bg-emerald-700 text-white'
+                    }`}
+                  >
+                    Akses Penuh
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] font-bold text-slate-700 truncate">
+                  apt. Hj. Asmawati, S.Farm
+                </p>
+                <div className="mt-1.5 flex items-center justify-between rounded-lg bg-white px-2 py-1 border border-slate-200/80 font-mono text-[10px]">
+                  <span>User: <b className="text-slate-900">apj</b></span>
+                  <span>Pass: <b className="text-emerald-700">123456</b></span>
+                </div>
+                <p className="mt-1.5 text-[10px] leading-snug text-slate-500">
+                  Verifikasi Faktur, TTD SP, Master Obat, Harga Jual, Void Kasir, Laporan Omzet & Kelola Pegawai.
+                </p>
+              </div>
+
+              <div
+                onClick={() => {
+                  setUsername('pegawai1');
+                  setPassword('123456');
+                  setError('');
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    setUsername('pegawai1');
+                    setPassword('123456');
+                    setError('');
+                  }
+                }}
+                className={`cursor-pointer rounded-xl border p-2.5 text-left transition-all ${
+                  username.trim().toLowerCase() === 'pegawai1'
+                    ? isCommercialMode
+                      ? 'border-indigo-600 bg-indigo-50/90 ring-2 ring-indigo-500/20'
+                      : 'border-emerald-600 bg-emerald-50/90 ring-2 ring-emerald-500/20'
+                    : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100/80'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-extrabold text-slate-900">2. Pegawai Apotek 1</span>
+                  <span className="rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-amber-900">
+                    Operasional
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] font-bold text-slate-700 truncate">
+                  Pegawai Apotek 1 (Kasir & TTK)
+                </p>
+                <div className="mt-1.5 flex items-center justify-between rounded-lg bg-white px-2 py-1 border border-slate-200/80 font-mono text-[10px]">
+                  <span>User: <b className="text-slate-900">pegawai1</b></span>
+                  <span>Pass: <b className="text-emerald-700">123456</b></span>
+                </div>
+                <p className="mt-1.5 text-[10px] leading-snug text-slate-500">
+                  Kasir Penjualan POS, Layanan Resep, Input Faktur Masuk, Draft SP & Stok Opname Harian.
+                </p>
+              </div>
+            </div>
           </div>
 
           <form onSubmit={handleLogin} className="sifp-login-form">
             {error && <div className="sifp-login-error" role="alert"><ShieldCheck/><span>{error}</span></div>}
-            <label><span>Username</span><div className="sifp-field"><User/><input autoComplete="username" autoCapitalize="none" required value={username} disabled={isLoading} onChange={e=>setUsername(e.target.value)} placeholder="Masukkan username"/></div></label>
-            <label><span>Password</span><div className="sifp-field"><Lock/><input type={showPassword?'text':'password'} autoComplete="current-password" required value={password} disabled={isLoading} onChange={e=>setPassword(e.target.value)} placeholder="Masukkan password"/><button type="button" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Sembunyikan password':'Tampilkan password'}>{showPassword?<EyeOff/>:<Eye/>}</button></div></label>
+            <label><span>Username</span><div className="sifp-field"><User/><input autoComplete="username" autoCapitalize="none" required value={username} disabled={isLoading} onChange={e=>setUsername(e.target.value)} placeholder="Ketik: apj atau pegawai1"/></div></label>
+            <label><span>Password</span><div className="sifp-field"><Lock/><input type={showPassword?'text':'password'} autoComplete="current-password" required value={password} disabled={isLoading} onChange={e=>setPassword(e.target.value)} placeholder="Default: 123456"/><button type="button" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Sembunyikan password':'Tampilkan password'}>{showPassword?<EyeOff/>:<Eye/>}</button></div></label>
             <button type="submit" disabled={isLoading} className="sifp-login-submit">{isLoading?<><span className="sifp-spinner"/>Memverifikasi...</>:<><LogIn/>{isCommercialMode ? 'Masuk ke SIM-APOTEK' : 'Masuk ke SIMF'}</>}</button>
           </form>
 
           <div className="sifp-role-note">
-            <b>Akses aman sesuai kewenangan</b>
+            <b>Kewenangan terpisah secara otomatis berdasarkan akun login</b>
             <span>
-              {isCommercialMode
-                ? 'Pemilik/Admin • APJ/Apoteker • Asisten Apoteker • Kasir POS • Staf Stok'
-                : 'Administrator • APJ/Apoteker • Gudang Farmasi • Ruang Farmasi • Pustu/Unit'}
+              • <b>APJ (user: apj | pass: 123456)</b>: Otorisasi penuh (10 menu lengkap termasuk Master Obat, Kelola Pegawai, Verifikasi Faktur, TTD SP, Ubah Harga Jual & Laporan Omzet).<br />
+              • <b>Pegawai Apotek 1 (user: pegawai1 | pass: 123456)</b>: Operasional harian (6 menu: Dashboard, Kasir POS, Layanan Resep, Input Faktur PBF, Draft SP & Stok Opname).
             </span>
           </div>
-          <p className="sifp-login-security">Akses dan data operasional mengikuti akun pengguna. Jangan membagikan kredensial login kepada pengguna lain.</p>
+          <p className="sifp-login-security">Setiap transaksi kasir, penerimaan faktur, dan stok opname otomatis mencatat nama akun yang sedang login.</p>
         </div>
       </section>
     </main>

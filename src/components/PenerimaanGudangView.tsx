@@ -36,7 +36,11 @@ import {
   CalendarClock,
   CreditCard,
   Wallet,
-  CheckCircle2
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Archive,
+  Search
 } from 'lucide-react';
 import SuratPesananPbfView, { COMMON_PBF_LIST } from './SuratPesananPbfView';
 import DateInputDdMmYyyy from './DateInputDdMmYyyy';
@@ -105,6 +109,29 @@ function addDaysToDate(dateStr: string, days: number): string {
   if (Number.isNaN(base.getTime())) return dateStr;
   base.setDate(base.getDate() + days);
   return base.toISOString().slice(0, 10);
+}
+
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember'
+];
+
+function formatMonthYearId(ym: string): string {
+  if (!ym || ym === 'ALL') return 'Semua Bulan';
+  const [yearStr, monthStr] = ym.split('-');
+  const monthIdx = Number(monthStr) - 1;
+  if (!yearStr || Number.isNaN(monthIdx) || monthIdx < 0 || monthIdx > 11) return ym;
+  return `${INDONESIAN_MONTHS[monthIdx]} ${yearStr}`;
 }
 
 function computeItemNetCost(cost: number, discountPct?: number, discountAmount?: number): number {
@@ -250,6 +277,93 @@ export default function PenerimaanGudangView({
     setReceiptDate(systemDate);
   }, [systemDate]);
 
+  // Filter Riwayat Faktur: sembunyikan faktur Lunas secara default & filter otomatis per bulan aktif
+  const activeSystemMonthKey = useMemo(
+    () => (systemDate || new Date().toISOString().slice(0, 10)).slice(0, 7),
+    [systemDate]
+  );
+  const [selectedPeriodMonth, setSelectedPeriodMonth] = useState<string>(activeSystemMonthKey);
+  const [paymentFilter, setPaymentFilter] = useState<'unpaid' | 'paid' | 'all'>(
+    isCommercialMode ? 'unpaid' : 'all'
+  );
+  const [receiptSearchQuery, setReceiptSearchQuery] = useState('');
+  const [expandedReceiptIds, setExpandedReceiptIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setSelectedPeriodMonth(activeSystemMonthKey);
+  }, [activeSystemMonthKey]);
+
+  useEffect(() => {
+    setPaymentFilter(isCommercialMode ? 'unpaid' : 'all');
+  }, [isCommercialMode]);
+
+  const availableMonths = useMemo(() => {
+    const monthSet = new Set<string>([activeSystemMonthKey]);
+    receipts.forEach((r) => {
+      const ym = String(r.date || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) monthSet.add(ym);
+    });
+    return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+  }, [receipts, activeSystemMonthKey]);
+
+  const periodReceipts = useMemo(() => {
+    if (selectedPeriodMonth === 'ALL') return receipts;
+    return receipts.filter((r) => String(r.date || '').slice(0, 7) === selectedPeriodMonth);
+  }, [receipts, selectedPeriodMonth]);
+
+  const unpaidInPeriodCount = useMemo(
+    () => periodReceipts.filter((r) => (r.paymentStatus || 'Belum Lunas') !== 'Lunas').length,
+    [periodReceipts]
+  );
+  const paidInPeriodCount = useMemo(
+    () => periodReceipts.filter((r) => r.paymentStatus === 'Lunas').length,
+    [periodReceipts]
+  );
+  const unpaidOtherMonthsCount = useMemo(() => {
+    if (selectedPeriodMonth === 'ALL') return 0;
+    return receipts.filter(
+      (r) =>
+        String(r.date || '').slice(0, 7) !== selectedPeriodMonth &&
+        (r.paymentStatus || 'Belum Lunas') !== 'Lunas'
+    ).length;
+  }, [receipts, selectedPeriodMonth]);
+
+  const filteredReceipts = useMemo(() => {
+    const q = receiptSearchQuery.trim().toLowerCase();
+    return periodReceipts.filter((r) => {
+      const status = r.paymentStatus || 'Belum Lunas';
+      if (paymentFilter === 'unpaid' && status === 'Lunas') return false;
+      if (paymentFilter === 'paid' && status !== 'Lunas') return false;
+      if (!q) return true;
+      const pbf = (r.pbfName || r.sourceType || '').toLowerCase();
+      return (
+        String(r.documentNo || '').toLowerCase().includes(q) ||
+        pbf.includes(q) ||
+        String(r.id || '').toLowerCase().includes(q) ||
+        String(r.gudangOfficer || '').toLowerCase().includes(q)
+      );
+    });
+  }, [periodReceipts, paymentFilter, receiptSearchQuery]);
+
+  const toggleExpandReceipt = (id: string) => {
+    setExpandedReceiptIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const areAllFilteredExpanded =
+    filteredReceipts.length > 0 && filteredReceipts.every((r) => !!expandedReceiptIds[r.id]);
+
+  const toggleExpandAllFiltered = () => {
+    if (areAllFilteredExpanded) {
+      setExpandedReceiptIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      filteredReceipts.forEach((r) => {
+        next[r.id] = true;
+      });
+      setExpandedReceiptIds(next);
+    }
+  };
+
   // Auto-sync invoice total from items unless manually overridden
   const computedItemsGrossSubtotal = useMemo(() => computeItemsTotalGrossCost(items), [items]);
   const computedItemsDiscountTotal = useMemo(() => computeItemsTotalDiscount(items), [items]);
@@ -333,7 +447,9 @@ export default function PenerimaanGudangView({
     onUpdateReceipt(rcp.id, updated);
     showNotice(
       'success',
-      `Status pembayaran faktur ${rcp.documentNo} (${rcp.pbfName || rcp.sourceType}) diperbarui menjadi ${nextStatus.toUpperCase()}.`
+      nextStatus === 'Lunas' && paymentFilter === 'unpaid'
+        ? `Faktur ${rcp.documentNo} (${rcp.pbfName || rcp.sourceType}) ditandai LUNAS dan otomatis disembunyikan ke tab Arsip Lunas.`
+        : `Status pembayaran faktur ${rcp.documentNo} (${rcp.pbfName || rcp.sourceType}) diperbarui menjadi ${nextStatus.toUpperCase()}.`
     );
   };
 
@@ -859,6 +975,7 @@ export default function PenerimaanGudangView({
           medicines={medicines}
           stocks={stocks}
           userName={userName}
+          activeRole={activeRole}
           systemDate={systemDate}
           facilityMode={facilityMode}
           onNotify={onNotify}
@@ -1656,34 +1773,204 @@ export default function PenerimaanGudangView({
 
           {/* Receipts list */}
           <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden" id="receipts-list-card">
-            <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-semibold text-slate-800 font-display text-sm">
-                  Riwayat Dokumen Penerimaan Faktur PBF & Penetapan Harga Jual Obat
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Dilengkapi informasi Nama PBF, Diskon Faktur, Jumlah Harga Faktur, Tanggal Jatuh Tempo Pembayaran, dan Status Pembayaran.
-                </p>
+            <div className="p-5 border-b border-slate-100 space-y-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold text-slate-800 font-display text-sm">
+                    Riwayat Dokumen Penerimaan Faktur PBF &amp; Penetapan Harga Jual Obat
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Menampilkan faktur <b className="text-slate-700">{formatMonthYearId(selectedPeriodMonth)}</b>. Faktur yang sudah lunas disembunyikan otomatis ke tab Arsip Lunas agar tampilan tetap ringkas, dan setiap bulan baru dimulai bersih.
+                  </p>
+                </div>
+
+                {/* Filter Periode Bulan */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">Periode:</span>
+                    <select
+                      value={selectedPeriodMonth}
+                      onChange={(e) => setSelectedPeriodMonth(e.target.value)}
+                      className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer pr-1"
+                      id="receipt-period-month-select"
+                    >
+                      {availableMonths.map((ym) => (
+                        <option key={ym} value={ym}>
+                          {formatMonthYearId(ym)}{ym === activeSystemMonthKey ? ' (Bulan Aktif)' : ''}
+                        </option>
+                      ))}
+                      <option value="ALL">Semua Bulan ({receipts.length} Faktur)</option>
+                    </select>
+                  </div>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">
-                  Belum Lunas: {receipts.filter((r) => (r.paymentStatus || 'Belum Lunas') !== 'Lunas').length} Faktur
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                  Lunas: {receipts.filter((r) => r.paymentStatus === 'Lunas').length} Faktur
-                </span>
+
+              {/* Filter Status Pembayaran + Pencarian + Toggle Rincian */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl" id="receipt-payment-filter-tabs">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentFilter('unpaid')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                      paymentFilter === 'unpaid'
+                        ? 'bg-white text-rose-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    id="filter-tab-unpaid"
+                  >
+                    <span>Belum Lunas</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-80">({unpaidInPeriodCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentFilter('paid')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                      paymentFilter === 'paid'
+                        ? 'bg-white text-emerald-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    id="filter-tab-paid"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>Arsip Lunas</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-80">({paidInPeriodCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                      paymentFilter === 'all'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    id="filter-tab-all"
+                  >
+                    <span>Semua</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-80">({periodReceipts.length})</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
+                  <div className="relative min-w-[200px] flex-1 sm:flex-initial">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={receiptSearchQuery}
+                      onChange={(e) => setReceiptSearchQuery(e.target.value)}
+                      placeholder="Cari No. Faktur atau Nama PBF..."
+                      className="w-full pl-8 pr-3 py-1.5 border border-slate-200 rounded-lg text-xs text-slate-700 bg-slate-50 focus:bg-white outline-none focus:ring-2 focus:ring-emerald-500"
+                      id="receipt-history-search-input"
+                    />
+                  </div>
+                  {filteredReceipts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleExpandAllFiltered}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                      id="toggle-expand-all-receipts-btn"
+                    >
+                      {areAllFilteredExpanded ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" /> Ringkas Rincian
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" /> Buka Semua Rincian
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* Pengingat jika masih ada faktur Belum Lunas dari bulan sebelumnya */}
+              {unpaidOtherMonthsCount > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>
+                      Masih terdapat <b>{unpaidOtherMonthsCount} faktur Belum Lunas</b> dari bulan lain yang belum diselesaikan.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPeriodMonth('ALL');
+                      setPaymentFilter('unpaid');
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-bold whitespace-nowrap transition-colors"
+                  >
+                    Tampilkan Semua Belum Lunas
+                  </button>
+                </div>
+              )}
             </div>
 
-            {receipts.length === 0 ? (
-              <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
-                <ArrowDownLeft className="w-12 h-12 text-slate-300" />
-                <p className="font-medium">Belum ada riwayat penerimaan obat.</p>
+            {filteredReceipts.length === 0 ? (
+              <div className="p-10 text-center text-slate-500 flex flex-col items-center justify-center gap-2.5">
+                {receiptSearchQuery.trim() ? (
+                  <>
+                    <Search className="w-10 h-10 text-slate-300" />
+                    <p className="font-semibold text-sm text-slate-700">Tidak ada faktur yang cocok dengan pencarian &ldquo;{receiptSearchQuery}&rdquo;.</p>
+                    <button
+                      type="button"
+                      onClick={() => setReceiptSearchQuery('')}
+                      className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                    >
+                      Reset Pencarian
+                    </button>
+                  </>
+                ) : periodReceipts.length === 0 ? (
+                  <>
+                    <Calendar className="w-10 h-10 text-slate-300" />
+                    <p className="font-semibold text-sm text-slate-700">
+                      Belum ada faktur masuk pada periode {formatMonthYearId(selectedPeriodMonth)}.
+                    </p>
+                    <p className="text-xs text-slate-400 max-w-md">
+                      Setiap bulan baru daftar faktur otomatis dimulai kosong agar pencatatan rapi. Riwayat bulan sebelumnya tetap tersimpan aman dan dapat dibuka lewat pilihan Periode di atas.
+                    </p>
+                    {receipts.length > 0 && selectedPeriodMonth !== 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPeriodMonth('ALL')}
+                        className="mt-1 px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                      >
+                        Lihat Semua Periode ({receipts.length} Faktur)
+                      </button>
+                    )}
+                  </>
+                ) : paymentFilter === 'unpaid' && paidInPeriodCount > 0 ? (
+                  <>
+                    <CheckCircle2 className="w-10 h-10 text-emerald-500" />
+                    <p className="font-semibold text-sm text-slate-700">
+                      Semua faktur pada {formatMonthYearId(selectedPeriodMonth)} sudah LUNAS!
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      {paidInPeriodCount} faktur yang sudah lunas disembunyikan otomatis agar layar tetap ringkas.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentFilter('paid')}
+                      className="mt-1 px-3.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center gap-1.5"
+                    >
+                      <Archive className="w-3.5 h-3.5" /> Lihat {paidInPeriodCount} Arsip Faktur Lunas
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <ArrowDownLeft className="w-10 h-10 text-slate-300" />
+                    <p className="font-medium text-sm text-slate-600">
+                      Belum ada faktur {paymentFilter === 'paid' ? 'berstatus Lunas' : ''} pada periode {formatMonthYearId(selectedPeriodMonth)}.
+                    </p>
+                  </>
+                )}
               </div>
             ) : (
               <>
                 <div className="md:hidden divide-y divide-slate-100" id="receipts-mobile-list">
-                  {receipts.map((rcp) => {
+                  {filteredReceipts.map((rcp) => {
+                    const isExpanded = !!expandedReceiptIds[rcp.id];
                     const totalItems = (Array.isArray(rcp.items) ? rcp.items : []).reduce((sum, i) => sum + i.quantity, 0);
                     const displayPbf = rcp.pbfName || (rcp.sourceType === 'Instalasi Farmasi Kota' ? 'IFK Kota Parepare' : COMMON_PBF_LIST[0].name);
                     const displayDiscountTotal =
@@ -1744,31 +2031,40 @@ export default function PenerimaanGudangView({
                         </div>
 
                         <div className="mt-2.5">
-                          <p className="text-[9px] uppercase tracking-wide font-bold text-slate-400 mb-1.5">Item Rincian, Diskon & Margin Jual</p>
-                          <div className="space-y-1.5">
-                            {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
-                              const medNode = medicines.find(m => m.id === line.medicineId);
-                              const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
-                              const discPct = line.discountPct ?? 0;
-                              const pct = line.marginPct ?? 25;
-                              const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
-                              return (
-                                <div key={lIdx} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2">
-                                  <p className="font-semibold text-[11px] text-slate-800 break-words">{medNode ? medNode.name : 'Unknown'}</p>
-                                  <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] text-slate-500">
-                                    <span>Qty: <b className="text-slate-700">{line.quantity} pcs</b></span>
-                                    <span className="text-right">Batch: <b className="font-mono text-slate-600">{line.batchNo}</b></span>
-                                    <span>HNA: <b className="text-slate-700">Rp {cost.toLocaleString('id-ID')}</b>{discPct > 0 ? ` (Disc ${discPct}%)` : ''}</span>
-                                    <span className="text-right">Jual ({pct}%): <b className="text-emerald-700">Rp {sell.toLocaleString('id-ID')}</b></span>
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandReceipt(rcp.id)}
+                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 transition-colors"
+                          >
+                            <span>Rincian Item ({(Array.isArray(rcp.items) ? rcp.items : []).length} jenis obat)</span>
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          </button>
+                          {isExpanded && (
+                            <div className="mt-2 space-y-1.5">
+                              {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
+                                const medNode = medicines.find(m => m.id === line.medicineId);
+                                const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
+                                const discPct = line.discountPct ?? 0;
+                                const pct = line.marginPct ?? 25;
+                                const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
+                                return (
+                                  <div key={lIdx} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                                    <p className="font-semibold text-[11px] text-slate-800 break-words">{medNode ? medNode.name : 'Unknown'}</p>
+                                    <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] text-slate-500">
+                                      <span>Qty: <b className="text-slate-700">{line.quantity} pcs</b></span>
+                                      <span className="text-right">Batch: <b className="font-mono text-slate-600">{line.batchNo}</b></span>
+                                      <span>HNA: <b className="text-slate-700">Rp {cost.toLocaleString('id-ID')}</b>{discPct > 0 ? ` (Disc ${discPct}%)` : ''}</span>
+                                      <span className="text-right">Jual ({pct}%): <b className="text-emerald-700">Rp {sell.toLocaleString('id-ID')}</b></span>
+                                    </div>
                                   </div>
-                                </div>
-                              );
-                            })}
-                          </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
                         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                          {onUpdateReceipt && (
+                          {onUpdateReceipt && (activeRole === 'apj' || activeRole === 'admin') && (
                             <button
                               type="button"
                               onClick={() => handleQuickTogglePaymentStatus(rcp)}
@@ -1784,7 +2080,7 @@ export default function PenerimaanGudangView({
                           )}
                           {!rcp.verifiedByAPJ && (activeRole === 'apj' || activeRole === 'admin') && (
                             <button onClick={() => {
-                              const apjName = userName || 'Ami Rahmawati, S.Farm, Apt';
+                              const apjName = userName || 'apt. Hj. Asmawati, S.Farm';
                               syncReceiptPricesToPriceBook(rcp.items || []);
                               onVerifyReceipt(rcp.id, apjName);
                               showNotice('success', `Dokumen ${rcp.documentNo} Berhasil Diverifikasi oleh Apoteker Penanggung Jawab! Stok & Harga Jual telah terupdate secara otomatis.`);
@@ -1792,7 +2088,7 @@ export default function PenerimaanGudangView({
                               <Check className="w-3 h-3" /> Verifikasi APJ
                             </button>
                           )}
-                          {(activeRole === 'admin' || activeRole === 'apj' || activeRole === 'gudang' || activeRole === 'farmasi') && onUpdateReceipt && (
+                          {(activeRole === 'admin' || activeRole === 'apj' || (!rcp.verifiedByAPJ && (activeRole === 'gudang' || activeRole === 'farmasi'))) && onUpdateReceipt && (
                             <button onClick={() => initiateEdit(rcp)} className="min-h-8 px-2.5 py-1.5 text-[10px] font-bold text-teal-700 bg-teal-50 rounded-lg flex items-center gap-1" id={`edit-mobile-rcp-${rcp.id}`}>
                               <Edit className="w-3 h-3" /> Edit
                             </button>
@@ -1824,7 +2120,9 @@ export default function PenerimaanGudangView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {receipts.map((rcp) => {
+                    {filteredReceipts.map((rcp) => {
+                      const isExpanded = !!expandedReceiptIds[rcp.id];
+                      const itemTypeCount = (Array.isArray(rcp.items) ? rcp.items : []).length;
                       const totalItems = (Array.isArray(rcp.items) ? rcp.items : []).reduce((sum, i) => sum + i.quantity, 0);
                       const displayPbf = rcp.pbfName || (rcp.sourceType === 'Instalasi Farmasi Kota' ? 'IFK Kota Parepare' : COMMON_PBF_LIST[0].name);
                       const displayDiscountTotal =
@@ -1846,7 +2144,7 @@ export default function PenerimaanGudangView({
 
                       return (
                         <React.Fragment key={rcp.id}>
-                          <tr className="hover:bg-slate-50/50">
+                          <tr className="hover:bg-slate-50/70 transition-colors">
                             <td className="p-4">
                               <div className="font-mono font-bold text-slate-800">{rcp.documentNo}</div>
                               <div className="text-[10px] text-slate-500 mt-0.5">
@@ -1912,7 +2210,7 @@ export default function PenerimaanGudangView({
                                   )}
                                   {displayPayStatus}
                                 </span>
-                                {onUpdateReceipt && (
+                                {onUpdateReceipt && (activeRole === 'apj' || activeRole === 'admin') && (
                                   <button
                                     type="button"
                                     onClick={() => handleQuickTogglePaymentStatus(rcp)}
@@ -1928,15 +2226,38 @@ export default function PenerimaanGudangView({
                                 )}
                               </div>
                             </td>
-                            <td className="p-4 text-center font-semibold text-slate-700">{totalItems} pcs</td>
+                            <td className="p-4 text-center">
+                              <div className="font-semibold text-slate-700 tabular-nums">{totalItems.toLocaleString('id-ID')} pcs</div>
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandReceipt(rcp.id)}
+                                className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md transition-colors whitespace-nowrap"
+                                id={`toggle-detail-rcp-${rcp.id}`}
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <ChevronUp className="w-3 h-3" /> Tutup ({itemTypeCount})
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="w-3 h-3" /> Rincian ({itemTypeCount})
+                                  </>
+                                )}
+                              </button>
+                            </td>
                             <td className="p-4">
                               {rcp.verifiedByAPJ ? (
                                 <div className="flex items-center gap-1 text-emerald-700 font-bold text-[11px] bg-emerald-50 px-2.5 py-1 rounded-full w-fit border border-emerald-100">
-                                  <ShieldCheck className="w-3.5 h-3.5" /> Terverifikasi
+                                  <ShieldCheck className="w-3.5 h-3.5" /> Terverifikasi APJ
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-1 text-amber-700 font-bold text-[11px] bg-amber-50 px-2.5 py-1 rounded-full w-fit border border-amber-100">
                                   <AlertCircle className="w-3.5 h-3.5" /> Menunggu APJ
+                                </div>
+                              )}
+                              {rcp.gudangOfficer && (
+                                <div className="text-[10px] text-slate-400 mt-1">
+                                  Input: {rcp.gudangOfficer}
                                 </div>
                               )}
                             </td>
@@ -1945,7 +2266,7 @@ export default function PenerimaanGudangView({
                                 {!rcp.verifiedByAPJ && (activeRole === 'apj' || activeRole === 'admin') && (
                                   <button
                                     onClick={() => {
-                                      const apjName = userName || 'Ami Rahmawati, S.Farm, Apt';
+                                      const apjName = userName || 'apt. Hj. Asmawati, S.Farm';
                                       syncReceiptPricesToPriceBook(rcp.items || []);
                                       onVerifyReceipt(rcp.id, apjName);
                                       showNotice('success', `Dokumen ${rcp.documentNo} Berhasil Diverifikasi oleh Apoteker Penanggung Jawab! Stok & Harga Jual telah terupdate secara otomatis.`);
@@ -1957,7 +2278,7 @@ export default function PenerimaanGudangView({
                                   </button>
                                 )}
 
-                                {(activeRole === 'admin' || activeRole === 'apj' || activeRole === 'gudang' || activeRole === 'farmasi') && onUpdateReceipt && (
+                                {(activeRole === 'admin' || activeRole === 'apj' || (!rcp.verifiedByAPJ && (activeRole === 'gudang' || activeRole === 'farmasi'))) && onUpdateReceipt && (
                                   <button
                                     onClick={() => initiateEdit(rcp)}
                                     className="text-[10px] text-teal-600 hover:text-teal-700 font-bold flex items-center gap-1 px-2 py-1 hover:bg-teal-50 rounded-md transition duration-150"
@@ -1982,64 +2303,66 @@ export default function PenerimaanGudangView({
                             </td>
                           </tr>
                           
-                          {/* Nested details drawer view */}
-                          <tr className="bg-slate-50/40">
-                            <td colSpan={9} className="p-4 border-b border-slate-100">
-                              <div className="px-4 py-2 border-l-2 border-slate-200">
-                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-2">Item Rincian Penerimaan, Diskon Faktur & Margin Harga Jual:</p>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                                  {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
-                                    const medNode = medicines.find(m => m.id === line.medicineId);
-                                    const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
-                                    const discPct = line.discountPct ?? 0;
-                                    const pct = line.marginPct ?? 25;
-                                    const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
-                                    const profileLabel = MARGIN_PROFILE_PRESETS.find(p => p.id === line.marginProfile)?.shortLabel;
-                                    return (
-                                      <div key={lIdx} className="bg-white p-2.5 rounded-lg border border-slate-150 shadow-2xs space-y-1">
-                                        <div className="flex items-start justify-between gap-1">
-                                          <p className="font-bold text-slate-800 text-xs">{medNode ? medNode.name : 'Unknown'}</p>
-                                          {profileLabel && (
-                                            <span className="shrink-0 bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded text-[9px] font-bold">
-                                              {profileLabel}
-                                            </span>
-                                          )}
+                          {/* Nested details drawer view (collapsible agar daftar faktur tetap ringkas) */}
+                          {isExpanded && (
+                            <tr className="bg-slate-50/60">
+                              <td colSpan={9} className="p-4 border-b border-slate-100">
+                                <div className="px-3 py-1">
+                                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-2">Item Rincian Penerimaan, Diskon Faktur &amp; Margin Harga Jual:</p>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                    {(Array.isArray(rcp.items) ? rcp.items : []).map((line, lIdx) => {
+                                      const medNode = medicines.find(m => m.id === line.medicineId);
+                                      const cost = line.price ?? getDrugDefaultPrice(line.medicineId);
+                                      const discPct = line.discountPct ?? 0;
+                                      const pct = line.marginPct ?? 25;
+                                      const sell = line.sellPrice ?? computeSellPriceFromMargin(cost, pct);
+                                      const profileLabel = MARGIN_PROFILE_PRESETS.find(p => p.id === line.marginProfile)?.shortLabel;
+                                      return (
+                                        <div key={lIdx} className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs space-y-1">
+                                          <div className="flex items-start justify-between gap-1">
+                                            <p className="font-bold text-slate-800 text-xs">{medNode ? medNode.name : 'Unknown'}</p>
+                                            {profileLabel && (
+                                              <span className="shrink-0 bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded text-[9px] font-bold">
+                                                {profileLabel}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex justify-between items-center text-[11px] text-slate-500">
+                                            <span>Qty: <span className="font-bold text-slate-700">{line.quantity} pcs</span></span>
+                                            <span>Batch: <span className="font-mono text-slate-600">{line.batchNo}</span></span>
+                                          </div>
+                                          <div className="flex justify-between items-center text-[11px] text-slate-500">
+                                            <span>HNA Masuk: <span className="font-bold text-slate-700">Rp {cost.toLocaleString('id-ID')}</span></span>
+                                            <span>Margin: <span className="font-bold text-emerald-700">{pct}%</span></span>
+                                          </div>
+                                          <div className="flex justify-between items-center text-[11px] text-slate-500">
+                                            <span>Diskon Item: <span className="font-bold text-amber-700">{discPct > 0 ? `${discPct}%` : '0%'}</span></span>
+                                            <span>HNA Netto: <span className="font-bold text-slate-700">Rp {computeItemNetCost(cost, discPct, line.discountAmount).toLocaleString('id-ID')}</span></span>
+                                          </div>
+                                          <div className="flex justify-between items-center text-[11px] bg-emerald-50/70 px-2 py-1 rounded border border-emerald-100">
+                                            <span className="text-emerald-800 font-semibold">Harga Jual:</span>
+                                            <span className="font-black text-emerald-800 font-mono">Rp {sell.toLocaleString('id-ID')}</span>
+                                          </div>
+                                          <div className="flex justify-between items-center text-[10px] text-slate-400">
+                                            <span>Exp: <span className="text-rose-600">{formatDateDdMmYyyy(line.expDate)}</span></span>
+                                            <span>PBF: <span className="text-slate-600 font-semibold truncate max-w-[120px]">{displayPbf}</span></span>
+                                          </div>
                                         </div>
-                                        <div className="flex justify-between items-center text-[11px] text-slate-500">
-                                          <span>Qty: <span className="font-bold text-slate-700">{line.quantity} pcs</span></span>
-                                          <span>Batch: <span className="font-mono text-slate-600">{line.batchNo}</span></span>
-                                        </div>
-                                        <div className="flex justify-between items-center text-[11px] text-slate-500">
-                                          <span>HNA Masuk: <span className="font-bold text-slate-700">Rp {cost.toLocaleString('id-ID')}</span></span>
-                                          <span>Margin: <span className="font-bold text-emerald-700">{pct}%</span></span>
-                                        </div>
-                                        <div className="flex justify-between items-center text-[11px] text-slate-500">
-                                          <span>Diskon Item: <span className="font-bold text-amber-700">{discPct > 0 ? `${discPct}%` : '0%'}</span></span>
-                                          <span>HNA Netto: <span className="font-bold text-slate-700">Rp {computeItemNetCost(cost, discPct, line.discountAmount).toLocaleString('id-ID')}</span></span>
-                                        </div>
-                                        <div className="flex justify-between items-center text-[11px] bg-emerald-50/70 px-2 py-1 rounded border border-emerald-100">
-                                          <span className="text-emerald-800 font-semibold">Harga Jual:</span>
-                                          <span className="font-black text-emerald-800 font-mono">Rp {sell.toLocaleString('id-ID')}</span>
-                                        </div>
-                                        <div className="flex justify-between items-center text-[10px] text-slate-400">
-                                          <span>Exp: <span className="text-rose-600">{formatDateDdMmYyyy(line.expDate)}</span></span>
-                                          <span>PBF: <span className="text-slate-600 font-semibold truncate max-w-[120px]">{displayPbf}</span></span>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
+                                      );
+                                    })}
+                                  </div>
+                                  <div className="mt-3 flex flex-wrap gap-4 text-[10px] text-slate-500 border-t border-slate-100 pt-2">
+                                    <span>Petugas Penerima: <b className="text-slate-700">{rcp.gudangOfficer}</b></span>
+                                    <span>Nama PBF: <b className="text-slate-700">{displayPbf}</b></span>
+                                    <span>Total Diskon Faktur: <b className="text-amber-700 font-mono">Rp {displayDiscountTotal.toLocaleString('id-ID')}</b></span>
+                                    <span>Jatuh Tempo: <b className="text-slate-700 font-mono">{formatDateDdMmYyyy(displayDueDate)}</b></span>
+                                    <span>Status Pembayaran: <b className={displayPayStatus === 'Lunas' ? 'text-emerald-700' : 'text-rose-700'}>{displayPayStatus}</b></span>
+                                    {rcp.verifiedByAPJ && <span>Diverifikasi Oleh: <b className="text-slate-700">{rcp.apjName}</b></span>}
+                                  </div>
                                 </div>
-                                <div className="mt-3 flex flex-wrap gap-4 text-[10px] text-slate-500 border-t border-slate-100 pt-2">
-                                  <span>Petugas Penerima: <b className="text-slate-700">{rcp.gudangOfficer}</b></span>
-                                  <span>Nama PBF: <b className="text-slate-700">{displayPbf}</b></span>
-                                  <span>Total Diskon Faktur: <b className="text-amber-700 font-mono">Rp {displayDiscountTotal.toLocaleString('id-ID')}</b></span>
-                                  <span>Jatuh Tempo: <b className="text-slate-700 font-mono">{formatDateDdMmYyyy(displayDueDate)}</b></span>
-                                  <span>Status Pembayaran: <b className={displayPayStatus === 'Lunas' ? 'text-emerald-700' : 'text-rose-700'}>{displayPayStatus}</b></span>
-                                  {rcp.verifiedByAPJ && <span>Diverifikasi Oleh: <b className="text-slate-700">{rcp.apjName}</b></span>}
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
+                              </td>
+                            </tr>
+                          )}
                         </React.Fragment>
                       );
                     })}

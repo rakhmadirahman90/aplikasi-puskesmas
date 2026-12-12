@@ -24,6 +24,28 @@ interface DashboardViewProps {
   onNavigateChange: (view: string) => void;
 }
 
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function formatMonthYearId(ym: string): string {
+  const [yearStr, monthStr] = String(ym || '').split('-');
+  const idx = Number(monthStr) - 1;
+  if (!yearStr || Number.isNaN(idx) || idx < 0 || idx > 11) return ym;
+  return `${INDONESIAN_MONTHS[idx]} ${yearStr}`;
+}
+
 export default function DashboardView({
   medicines,
   stocks,
@@ -38,8 +60,10 @@ export default function DashboardView({
   onSetSystemDate,
   onNavigateChange,
 }: DashboardViewProps) {
-  const [selectedChartPeriod, setSelectedChartPeriod] = useState<'all' | 'today' | 'month'>('all');
+  const [selectedChartPeriod, setSelectedChartPeriod] = useState<'all' | 'today' | 'month'>('month');
   const isCommercial = facilityMode === 'apotek_komersil';
+  const activeMonthKey = (systemDate || new Date().toISOString().slice(0, 10)).slice(0, 7);
+  const activeMonthLabel = formatMonthYearId(activeMonthKey);
 
   // Helper to calculate months difference
   const getMonthsDiff = (targetDate: string, baseDate: string) => {
@@ -183,8 +207,22 @@ export default function DashboardView({
     ).length;
     const pendingAmpra = ampras.filter(a => a.status === 'Diajukan' || a.status === 'Disiapkan').length;
     const todayPrescriptions = prescriptions.filter(p => p.date === systemDate).length;
-    const validPosSales = posTransactions.filter(tx => tx.status === 'Lunas');
-    const totalPosRevenue = validPosSales.reduce((sum, tx) => sum + Number(tx.grandTotal || 0), 0);
+    const monthlyPrescriptionsCount = prescriptions.filter(
+      p => String(p.date || '').slice(0, 7) === activeMonthKey
+    ).length;
+    const monthlyReceiptsCount = receipts.filter(
+      r => String(r.date || '').slice(0, 7) === activeMonthKey
+    ).length;
+
+    const validPosSalesAll = posTransactions.filter(tx => tx.status === 'Lunas');
+    const monthlyPosSales = validPosSalesAll.filter(
+      tx => String(tx.date || '').slice(0, 7) === activeMonthKey
+    );
+    const todayPosSales = validPosSalesAll.filter(tx => tx.date === systemDate);
+
+    const monthlyPosRevenue = monthlyPosSales.reduce((sum, tx) => sum + Number(tx.grandTotal || 0), 0);
+    const todayPosRevenue = todayPosSales.reduce((sum, tx) => sum + Number(tx.grandTotal || 0), 0);
+    const totalPosRevenue = validPosSalesAll.reduce((sum, tx) => sum + Number(tx.grandTotal || 0), 0);
 
     return {
       totalItemsInGudang,
@@ -193,10 +231,16 @@ export default function DashboardView({
       activeApotekSkusCount,
       pendingAmpra,
       todayPrescriptions,
-      totalPosSalesCount: validPosSales.length,
+      monthlyPrescriptionsCount,
+      monthlyReceiptsCount,
+      todayPosSalesCount: todayPosSales.length,
+      todayPosRevenue,
+      monthlyPosSalesCount: monthlyPosSales.length,
+      monthlyPosRevenue,
+      totalPosSalesCount: validPosSalesAll.length,
       totalPosRevenue
     };
-  }, [stocks, ampras, prescriptions, posTransactions, systemDate]);
+  }, [stocks, ampras, prescriptions, receipts, posTransactions, systemDate, activeMonthKey]);
 
   // Top Medicines Usage calculation
   const topMedicines = useMemo(() => {
@@ -276,7 +320,7 @@ export default function DashboardView({
           </div>
           <div>
             <h3 className="font-medium text-slate-800 text-sm">Tanggal Aktif Sistem (Simulasi)</h3>
-            <p className="text-xs text-slate-500">Mempengaruhi evaluasi masa kadaluarsa & pencatatan harian</p>
+            <p className="text-xs text-slate-500">Mempengaruhi periode bulan aktif ({activeMonthLabel}), omzet bulanan, evaluasi kadaluarsa &amp; pencatatan harian</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -333,7 +377,7 @@ export default function DashboardView({
                 <p className="text-[10px] text-slate-300 mt-1">Atur harga jual sesuai margin per item (Fast/Slow, Generik/Paten)</p>
               </div>
               <div className="bg-sky-500/15 text-sky-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
-                {receipts.length} Faktur Masuk
+                {metrics.monthlyReceiptsCount} Faktur ({activeMonthLabel})
               </div>
             </div>
 
@@ -354,7 +398,7 @@ export default function DashboardView({
                 <p className="text-[10px] text-slate-300 mt-1">Harga jual otomatis mengikuti margin item & cetak struk</p>
               </div>
               <div className="bg-emerald-500/15 text-emerald-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
-                {metrics.totalPosSalesCount} Nota Lunas
+                {metrics.monthlyPosSalesCount} Nota ({activeMonthLabel})
               </div>
             </div>
 
@@ -396,7 +440,7 @@ export default function DashboardView({
                 <p className="text-[10px] text-slate-300 mt-1">Potong stok FEFO langsung dan teruskan tagihan ke Kasir</p>
               </div>
               <div className="bg-amber-500/15 text-amber-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
-                {prescriptions.length} Resep Terlayani
+                {metrics.monthlyPrescriptionsCount} Resep ({activeMonthLabel})
               </div>
             </div>
 
@@ -414,10 +458,10 @@ export default function DashboardView({
               </div>
               <div>
                 <p className="font-bold text-slate-100 text-xs">Laporan Penjualan & Omzet</p>
-                <p className="text-[10px] text-slate-300 mt-1">Omzet bulanan, HPP, laba kotor & kinerja per akun pegawai</p>
+                <p className="text-[10px] text-slate-300 mt-1">Omzet {activeMonthLabel}, HPP, laba kotor & kinerja kasir</p>
               </div>
-              <div className="bg-fuchsia-500/15 text-fuchsia-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit">
-                Rp {metrics.totalPosRevenue.toLocaleString('id-ID')}
+              <div className="bg-fuchsia-500/15 text-fuchsia-300 font-bold text-[10px] px-2.5 py-0.5 rounded-full w-fit font-mono tabular-nums">
+                Rp {metrics.monthlyPosRevenue.toLocaleString('id-ID')}
               </div>
             </div>
           </div>
@@ -568,28 +612,30 @@ export default function DashboardView({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="stats-grid">
         {isCommercial ? (
           <>
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek">
-              <div className="space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Total Stok Apotek Siap Jual</span>
-                <h2 className="text-2xl font-bold text-slate-800 font-display">
-                  {metrics.totalItemsInApotek.toLocaleString('id-ID')}
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between gap-3" id="stat-apotek">
+              <div className="space-y-1 min-w-0">
+                <span className="text-xs text-slate-500 font-medium block">Total Qty Fisik Stok Siap Jual</span>
+                <h2 className="text-2xl font-bold text-slate-800 font-display tabular-nums flex items-baseline gap-1.5 flex-wrap">
+                  <span>{metrics.totalItemsInApotek.toLocaleString('id-ID')}</span>
+                  <span className="text-xs font-semibold text-slate-500">Pcs / Satuan</span>
                 </h2>
-                <p className="text-xs text-slate-400">Stok fisik Apotek mandiri (FEFO)</p>
+                <p className="text-[11px] text-slate-400">Akumulasi jumlah fisik seluruh barang (FEFO)</p>
               </div>
-              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
                 <Package className="w-6 h-6" />
               </div>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek-skus">
-              <div className="space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Jenis Obat & BMHP Tersedia</span>
-                <h2 className="text-2xl font-bold text-slate-800 font-display">
-                  {metrics.activeApotekSkusCount.toLocaleString('id-ID')} Item
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between gap-3" id="stat-apotek-skus">
+              <div className="space-y-1 min-w-0">
+                <span className="text-xs text-slate-500 font-medium block">Jumlah Jenis Item Tersedia</span>
+                <h2 className="text-2xl font-bold text-slate-800 font-display tabular-nums flex items-baseline gap-1.5 flex-wrap">
+                  <span>{metrics.activeApotekSkusCount.toLocaleString('id-ID')}</span>
+                  <span className="text-xs font-semibold text-slate-500">Jenis Obat / BMHP</span>
                 </h2>
-                <p className="text-xs text-slate-400">Siap dilayani di Kasir POS & Resep</p>
+                <p className="text-[11px] text-slate-400">Dari {medicines.length} master • siap jual di Kasir</p>
               </div>
-              <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
+              <div className="p-3 bg-blue-50 text-blue-600 rounded-xl shrink-0">
                 <Zap className="w-6 h-6" />
               </div>
             </div>
@@ -599,7 +645,7 @@ export default function DashboardView({
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-gudang">
               <div className="space-y-1">
                 <span className="text-xs text-slate-500 font-medium">Stok Gudang Utama</span>
-                <h2 className="text-2xl font-bold text-slate-800 font-display">
+                <h2 className="text-2xl font-bold text-slate-800 font-display tabular-nums">
                   {metrics.totalItemsInGudang.toLocaleString('id-ID')}
                 </h2>
                 <p className="text-xs text-slate-300">Pcs sediaan farmasi</p>
@@ -612,7 +658,7 @@ export default function DashboardView({
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between" id="stat-apotek">
               <div className="space-y-1">
                 <span className="text-xs text-slate-500 font-medium">Stok Ruang Farmasi</span>
-                <h2 className="text-2xl font-bold text-slate-800 font-display">
+                <h2 className="text-2xl font-bold text-slate-800 font-display tabular-nums">
                   {metrics.totalItemsInApotek.toLocaleString('id-ID')}
                 </h2>
                 <p className="text-xs text-slate-300">Sedia dilayani ke pasien</p>
@@ -626,28 +672,33 @@ export default function DashboardView({
 
         {isCommercial ? (
           <>
-            <div onClick={() => onNavigateChange('kasir')} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between cursor-pointer hover:border-indigo-200 transition-colors" id="stat-pos-count">
-              <div className="space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Transaksi Penjualan Kasir</span>
-                <h2 className="text-2xl font-bold text-indigo-700 font-display">
-                  {metrics.totalPosSalesCount.toLocaleString('id-ID')} Nota
+            <div onClick={() => onNavigateChange('kasir')} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between gap-3 cursor-pointer hover:border-indigo-200 transition-colors" id="stat-pos-count">
+              <div className="space-y-1 min-w-0">
+                <span className="text-xs text-slate-500 font-medium block">Transaksi Kasir ({activeMonthLabel})</span>
+                <h2 className="text-2xl font-bold text-indigo-700 font-display tabular-nums flex items-baseline gap-1.5 flex-wrap">
+                  <span>{metrics.monthlyPosSalesCount.toLocaleString('id-ID')}</span>
+                  <span className="text-xs font-semibold text-indigo-400">Nota</span>
                 </h2>
-                <p className="text-xs text-slate-400">Penjualan langsung & tebus resep</p>
+                <p className="text-[11px] text-slate-400">
+                  Hari ini: {metrics.todayPosSalesCount} nota • reset otomatis awal bulan
+                </p>
               </div>
-              <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
+              <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl shrink-0">
                 <ShoppingCart className="w-6 h-6" />
               </div>
             </div>
 
-            <div onClick={() => onNavigateChange('reports')} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between cursor-pointer hover:border-emerald-200 transition-colors" id="stat-pos-revenue">
-              <div className="space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Total Omzet Penjualan</span>
-                <h2 className="text-xl font-bold text-emerald-700 font-display">
-                  Rp {metrics.totalPosRevenue.toLocaleString('id-ID')}
+            <div onClick={() => onNavigateChange('reports')} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between gap-3 cursor-pointer hover:border-emerald-200 transition-colors" id="stat-pos-revenue">
+              <div className="space-y-1 min-w-0">
+                <span className="text-xs text-slate-500 font-medium block">Omzet Bulan Ini ({activeMonthLabel})</span>
+                <h2 className="text-xl font-bold text-emerald-700 font-display tabular-nums">
+                  Rp {metrics.monthlyPosRevenue.toLocaleString('id-ID')}
                 </h2>
-                <p className="text-xs text-slate-400">Sesuai margin harga per item</p>
+                <p className="text-[11px] text-slate-400">
+                  Otomatis Rp 0 tiap ganti bulan • Hari ini: Rp {metrics.todayPosRevenue.toLocaleString('id-ID')}
+                </p>
               </div>
-              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
                 <TrendingUp className="w-6 h-6" />
               </div>
             </div>
@@ -976,22 +1027,22 @@ export default function DashboardView({
               {/* Period selector */}
               <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs" id="period-tabs">
                 <button
-                  onClick={() => setSelectedChartPeriod('all')}
-                  className={`px-2 py-1 rounded-md font-medium transition-colors ${selectedChartPeriod === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                  onClick={() => setSelectedChartPeriod('month')}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${selectedChartPeriod === 'month' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                 >
-                  Semua
+                  Bulan Ini
                 </button>
                 <button
                   onClick={() => setSelectedChartPeriod('today')}
-                  className={`px-2 py-1 rounded-md font-medium transition-colors ${selectedChartPeriod === 'today' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${selectedChartPeriod === 'today' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                 >
                   Hari Ini
                 </button>
                 <button
-                  onClick={() => setSelectedChartPeriod('month')}
-                  className={`px-2 py-1 rounded-md font-medium transition-colors ${selectedChartPeriod === 'month' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                  onClick={() => setSelectedChartPeriod('all')}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${selectedChartPeriod === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                 >
-                  Bulan Ini
+                  Semua
                 </button>
               </div>
             </div>
@@ -1084,7 +1135,7 @@ export default function DashboardView({
                   onClick={() => onNavigateChange('kasir')}
                   className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5"
                 >
-                  <ShoppingCart className="w-3.5 h-3.5" /> Kasir & POS ({metrics.totalPosSalesCount})
+                  <ShoppingCart className="w-3.5 h-3.5" /> Kasir &amp; POS ({metrics.monthlyPosSalesCount})
                 </button>
               ) : (
                 <button 

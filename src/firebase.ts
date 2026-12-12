@@ -546,8 +546,26 @@ function loadLocal(name: string): Array<{ id: string; data: () => any }> {
     }));
   }
   if (name === 'users') {
-    const rows = getLocalCollection('users', INITIAL_USERS);
-    return rows.map((r: any) => ({ id: r.id, data: () => r }));
+    const storedUsers = getLocalCollection<any[]>('users', INITIAL_USERS);
+    const mergedUsers = [...storedUsers];
+    let updated = false;
+    for (const requiredUser of INITIAL_USERS) {
+      if (
+        (requiredUser.username === 'apj' || requiredUser.username === 'pegawai1') &&
+        !mergedUsers.some((u: any) => String(u?.username || '').toLowerCase() === requiredUser.username)
+      ) {
+        mergedUsers.unshift(requiredUser);
+        updated = true;
+      }
+    }
+    if (updated) {
+      try {
+        localStorage.setItem(LOCAL_PREFIX + 'users', JSON.stringify(mergedUsers));
+      } catch {
+        // ignore
+      }
+    }
+    return mergedUsers.map((r: any) => ({ id: r.id, data: () => r }));
   }
   if (name === 'stocks') {
     if (commercial) {
@@ -845,33 +863,41 @@ async function handleLocalRpc(fnName: string, args: any = {}): Promise<{ data: a
       ];
       const idx = receipts.findIndex((r) => r.id === args.p_receipt_id);
       if (idx >= 0) {
+        const existing = receipts[idx];
+        const shouldMarkVerifiedApj = args.p_verify_apj !== false;
+        const alreadyPostedStock = Boolean(existing.stockPosted || existing.verifiedByAPJ);
         const target = {
-          ...receipts[idx],
-          verifiedByAPJ: true,
-          apjName: args.p_apj_name || 'apt. Penanggung Jawab, S.Farm'
+          ...existing,
+          stockPosted: true,
+          verifiedByAPJ: shouldMarkVerifiedApj ? true : Boolean(existing.verifiedByAPJ),
+          apjName: shouldMarkVerifiedApj
+            ? args.p_apj_name || 'apt. Hj. Asmawati, S.Farm'
+            : existing.apjName || ''
         };
         receipts[idx] = target;
         setModeAwareCollection('receipts', receipts);
 
-        const stocks = ensureStockBatchesHydrated({
-          ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
-        });
-        const targetUnit = commercial ? 'ruang_farmasi' : 'gudang';
-        stocks[targetUnit] = { ...(stocks[targetUnit] || {}) };
+        if (!alreadyPostedStock) {
+          const stocks = ensureStockBatchesHydrated({
+            ...getModeAwareCollection<Record<string, any>>('stocks', INITIAL_STOCKS, buildInitialCommercialStocks())
+          });
+          const targetUnit = commercial ? 'ruang_farmasi' : 'gudang';
+          stocks[targetUnit] = { ...(stocks[targetUnit] || {}) };
 
-        for (const item of target.items || []) {
-          const batchPayload = {
-            batchNo: item.batchNo,
-            expDate: item.expDate,
-            source: item.source || (commercial ? 'PBF' : 'DAK'),
-            price: item.price != null ? Number(item.price) : undefined,
-            marginPct: item.marginPct != null ? Number(item.marginPct) : undefined,
-            sellPrice: item.sellPrice != null ? Number(item.sellPrice) : undefined,
-            marginProfile: item.marginProfile
-          };
-          restoreUnitStock(stocks, targetUnit, item.medicineId, Number(item.quantity || 0), batchPayload);
+          for (const item of target.items || []) {
+            const batchPayload = {
+              batchNo: item.batchNo,
+              expDate: item.expDate,
+              source: item.source || (commercial ? 'PBF' : 'DAK'),
+              price: item.price != null ? Number(item.price) : undefined,
+              marginPct: item.marginPct != null ? Number(item.marginPct) : undefined,
+              sellPrice: item.sellPrice != null ? Number(item.sellPrice) : undefined,
+              marginProfile: item.marginProfile
+            };
+            restoreUnitStock(stocks, targetUnit, item.medicineId, Number(item.quantity || 0), batchPayload);
+          }
+          setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
         }
-        setModeAwareCollection('stocks', commercial ? { ruang_farmasi: stocks.ruang_farmasi } : stocks);
       }
       return { data: { ok: true }, error: null };
     }

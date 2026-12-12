@@ -38,6 +38,7 @@ interface SuratPesananPbfViewProps {
   medicines: Medicine[];
   stocks: StockStore;
   userName: string;
+  activeRole?: string;
   systemDate: string;
   facilityMode?: FacilityMode;
   facilityTitle?: string;
@@ -221,6 +222,7 @@ export default function SuratPesananPbfView({
   medicines,
   stocks,
   userName,
+  activeRole = 'apj',
   systemDate,
   facilityMode = 'apotek_komersil',
   facilityTitle = 'SIM-APOTEK • Sistem Informasi Manajemen & Kasir Apotek',
@@ -228,6 +230,7 @@ export default function SuratPesananPbfView({
   onNotify
 }: SuratPesananPbfViewProps) {
   const isCommercialMode = facilityMode === 'apotek_komersil';
+  const isApjOrAdmin = activeRole === 'apj' || activeRole === 'admin';
 
   const [orders, setOrders] = useState<PurchaseOrderPbf[]>(() => {
     try {
@@ -256,7 +259,7 @@ export default function SuratPesananPbfView({
       pharmacyName: isCommercialMode ? 'Apotek Sehat Mandiri' : 'Instalasi Farmasi Puskesmas',
       siaNo: 'SIA: 503/018/APT-DINKES/2026',
       pharmacyAddress: 'Jl. Bau Massepe No. 45, Kota Parepare',
-      apjName: userName.toLowerCase().includes('apt') ? userName : 'apt. Ami Rahmawati, S.Farm.',
+      apjName: userName.toLowerCase().includes('apt') ? userName : 'apt. Hj. Asmawati, S.Farm.',
       sipaNo: 'SIPA: 446/092/SIPA-APT/2026',
       customLogoDataUrl: '',
       customSignatureDataUrl: '',
@@ -989,15 +992,21 @@ export default function SuratPesananPbfView({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowBrandingModal((v) => !v)}
-            className="px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5 transition"
-            id="toggle-logo-ttd-settings-btn"
-          >
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            {showBrandingModal ? 'Tutup Pengaturan Logo & TTD' : 'Atur Logo Apotek & TTD Digital APJ'}
-          </button>
+          {isApjOrAdmin ? (
+            <button
+              type="button"
+              onClick={() => setShowBrandingModal((v) => !v)}
+              className="px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5 transition"
+              id="toggle-logo-ttd-settings-btn"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              {showBrandingModal ? 'Tutup Pengaturan Logo & TTD' : 'Atur Logo Apotek & TTD Digital APJ'}
+            </button>
+          ) : (
+            <span className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-[11px] font-bold">
+              TTD Digital APJ: Otorisasi Akun APJ
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setShowCreateForm((v) => !v)}

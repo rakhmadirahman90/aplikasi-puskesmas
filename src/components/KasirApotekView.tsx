@@ -59,6 +59,7 @@ export default function KasirApotekView({
   receipts,
   units,
   posTransactions,
+  activeRole,
   activeUnitId,
   userName,
   systemDate,
@@ -69,6 +70,7 @@ export default function KasirApotekView({
 }: KasirApotekViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'pos' | 'history' | 'pricebook'>('pos');
   const selectedUnitId = 'ruang_farmasi';
+  const isApjOrAdmin = activeRole === 'apj' || activeRole === 'admin';
 
   // Default Margin % for selling price over cost price (HNA)
   const [defaultMarginPct, setDefaultMarginPct] = useState<number>(() => {
@@ -644,7 +646,7 @@ export default function KasirApotekView({
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Pengaturan Harga Jual
+              {isApjOrAdmin ? 'Pengaturan Harga Jual (APJ)' : 'Daftar Harga Jual (Lihat Saja)'}
             </button>
           </div>
         </div>
@@ -1307,20 +1309,28 @@ export default function KasirApotekView({
                           >
                             Struk
                           </button>
-                          {tx.status === 'Lunas' && (
+                          {tx.status === 'Lunas' && isApjOrAdmin && (
                             <button
                               type="button"
                               onClick={() => {
-                                const reason = window.prompt(`Alasan pembatalan (Void) nota ${tx.id}:`);
+                                const reason = window.prompt(`Alasan pembatalan (Void) nota ${tx.id} (Otorisasi APJ):`);
                                 if (reason && reason.trim()) {
                                   void onVoidPos(tx.id, reason.trim());
                                 }
                               }}
                               className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700"
-                              title="Batalkan Nota & Kembalikan Stok"
+                              title="Batalkan Nota & Kembalikan Stok (Kewenangan APJ)"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                             </button>
+                          )}
+                          {tx.status === 'Lunas' && !isApjOrAdmin && (
+                            <span
+                              className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500"
+                              title="Pembatalan nota (Void) memerlukan otorisasi akun APJ"
+                            >
+                              Void: Khusus APJ
+                            </span>
                           )}
                         </div>
                       </td>
@@ -1349,7 +1359,9 @@ export default function KasirApotekView({
                 Daftar Harga Jual Apotek (Price Book) & Margin Per Item
               </h3>
               <p className="text-xs text-slate-500">
-                Atur margin berbeda per item obat (Fast Moving 15%, Slow Moving 30%, Generik Murah 35%, Obat Bermerk 20%, atau Kustom). Otomatis tersinkronisasi dengan menu Penerimaan.
+                {isApjOrAdmin
+                  ? 'Kewenangan APJ: Atur margin berbeda per item obat (Fast Moving 15%, Slow Moving 30%, Generik Murah 35%, Obat Bermerk 20%, atau Kustom). Otomatis tersinkronisasi dengan menu Penerimaan.'
+                  : 'Mode Lihat Saja (Pegawai Apotek): Perubahan harga jual & margin global dikunci khusus untuk akun APJ (Apoteker Penanggung Jawab).'}
               </p>
             </div>
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
@@ -1360,9 +1372,10 @@ export default function KasirApotekView({
                 type="number"
                 min={0}
                 max={500}
+                disabled={!isApjOrAdmin}
                 value={defaultMarginPct}
                 onChange={(e) => setDefaultMarginPct(Math.max(0, Number(e.target.value) || 0))}
-                className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono font-bold tabular-nums text-xs"
+                className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono font-bold tabular-nums text-xs disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
           </div>
@@ -1410,6 +1423,7 @@ export default function KasirApotekView({
                       </td>
                       <td className="py-2.5 px-3">
                         <select
+                          disabled={!isApjOrAdmin}
                           value={activeProfile}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1423,7 +1437,7 @@ export default function KasirApotekView({
                             const pctToApply = presetPctMap[val] ?? activePct;
                             saveCustomItemMarginPct(med.id, pctToApply, val);
                           }}
-                          className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700"
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 disabled:opacity-60"
                         >
                           <option value="fast_moving">Fast Moving (15%)</option>
                           <option value="slow_moving">Slow Moving (30%)</option>
@@ -1442,12 +1456,13 @@ export default function KasirApotekView({
                             type="number"
                             step="any"
                             min={0}
+                            disabled={!isApjOrAdmin}
                             value={activePct}
                             onChange={(e) => {
                               const parsed = parseFloat(String(e.target.value || '').replace(',', '.'));
                               saveCustomItemMarginPct(med.id, Math.max(0, Number.isFinite(parsed) ? parsed : 0), 'custom');
                             }}
-                            className="w-20 rounded-lg border border-emerald-200 px-2 py-1 text-right font-mono tabular-nums font-bold text-emerald-700"
+                            className="w-20 rounded-lg border border-emerald-200 px-2 py-1 text-right font-mono tabular-nums font-bold text-emerald-700 disabled:bg-slate-100 disabled:text-slate-500"
                           />
                           <span className="text-xs font-bold text-emerald-600">%</span>
                         </div>
@@ -1458,37 +1473,40 @@ export default function KasirApotekView({
                             type="number"
                             step="any"
                             min={0}
+                            disabled={!isApjOrAdmin}
                             value={customSellPrices[med.id] ?? activeSell}
                             onChange={(e) => {
                               const parsed = parseFloat(String(e.target.value || '').replace(',', '.'));
                               saveCustomSellPrice(med.id, Number.isFinite(parsed) ? parsed : 0, cost, 'custom');
                             }}
-                            className="w-32 rounded-lg border-2 border-emerald-400 bg-emerald-50/30 px-2.5 py-1 text-right font-mono tabular-nums font-bold text-emerald-900"
+                            className="w-32 rounded-lg border-2 border-emerald-400 bg-emerald-50/30 px-2.5 py-1 text-right font-mono tabular-nums font-bold text-emerald-900 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-600"
                           />
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const cur = customSellPrices[med.id] ?? activeSell;
-                                if (cur > 0) saveCustomSellPrice(med.id, Math.round(cur / 500) * 500, cost, 'custom');
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-800 text-[9px] font-bold"
-                              title="Bulatkan ke Rp 500 terdekat dan sesuaikan margin"
-                            >
-                              Bulat 500
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const cur = customSellPrices[med.id] ?? activeSell;
-                                if (cur > 0) saveCustomSellPrice(med.id, Math.round(cur / 1000) * 1000, cost, 'custom');
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-800 text-[9px] font-bold"
-                              title="Bulatkan ke Rp 1.000 terdekat dan sesuaikan margin"
-                            >
-                              Bulat 1rb
-                            </button>
-                          </div>
+                          {isApjOrAdmin && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cur = customSellPrices[med.id] ?? activeSell;
+                                  if (cur > 0) saveCustomSellPrice(med.id, Math.round(cur / 500) * 500, cost, 'custom');
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-800 text-[9px] font-bold"
+                                title="Bulatkan ke Rp 500 terdekat dan sesuaikan margin"
+                              >
+                                Bulat 500
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cur = customSellPrices[med.id] ?? activeSell;
+                                  if (cur > 0) saveCustomSellPrice(med.id, Math.round(cur / 1000) * 1000, cost, 'custom');
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-800 text-[9px] font-bold"
+                                title="Bulatkan ke Rp 1.000 terdekat dan sesuaikan margin"
+                              >
+                                Bulat 1rb
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </td>
                     </tr>
